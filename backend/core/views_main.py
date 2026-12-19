@@ -13,7 +13,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from . import nfsen, sshutil
-from .common import AdminLogMixin, StaffPermission, confirm_delete, crud_map, log, run_shell_execution
+from .common import AdminLogMixin, StaffPermission, confirm_delete, crud_map, log, run_shell_execution, restore_service
 from .crypto import encrypt
 from .docs_data import docs_payload, postman_collection
 from .messages import error_response, localize_text, ok_detail, request_language, translate
@@ -340,6 +340,7 @@ class ServiceViewSet(BaseViewSet):
             source="admin", applied_at=timezone.now())
         service.extra_traffic_bytes += amount
         service.save(update_fields=["extra_traffic_bytes", "updated_at"])
+        restore_service(service)
         log("admin", request.user.username, f"add traffic {service.server_name}", str(amount), request)
         return Response(TrafficPurchaseSerializer(purchase).data, status=status.HTTP_201_CREATED)
 

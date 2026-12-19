@@ -472,8 +472,8 @@ export class ServicesPage {
   statusLabel(status: string): string {
     switch (status) {
       case 'active': return this.i18n.t('فعال', 'Active');
-      case 'limited': return this.i18n.t('محدودشده', 'Limited');
-      case 'blocked': return this.i18n.t('مسدود', 'Blocked');
+      case 'limited': return this.i18n.t('محدود شده', 'Limited');
+      case 'blocked': return this.i18n.t('مسدود شده', 'Blocked');
       case 'inactive': return this.i18n.t('غیرفعال', 'Inactive');
       default: return status;
     }
@@ -834,8 +834,8 @@ export class ServiceControlPage {
   statusLabel(status: string): string {
     switch (status) {
       case 'active': return this.i18n.t('فعال', 'Active');
-      case 'limited': return this.i18n.t('محدودشده', 'Limited');
-      case 'blocked': return this.i18n.t('مسدود', 'Blocked');
+      case 'limited': return this.i18n.t('محدود شده', 'Limited');
+      case 'blocked': return this.i18n.t('مسدود شده', 'Blocked');
       case 'inactive': return this.i18n.t('غیرفعال', 'Inactive');
       default: return status;
     }

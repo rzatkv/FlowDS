@@ -6,7 +6,7 @@ from rest_framework import permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .common import log, run_shell_execution
+from .common import log, run_shell_execution, restore_service
 from .messages import error_response
 from .models import ApiKey, Customer, Service, TrafficPurchase
 from .pagination import StandardPagination
@@ -147,6 +147,7 @@ class PublicAddTrafficView(PublicView):
             source="api", applied_at=timezone.now())
         service.extra_traffic_bytes += amount
         service.save(update_fields=["extra_traffic_bytes", "updated_at"])
+        restore_service(service)
         return Response(TrafficPurchaseSerializer(purchase).data, status=status.HTTP_201_CREATED)
 
 

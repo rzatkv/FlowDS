@@ -118,3 +118,18 @@ def run_shell_execution(device, shell, operation, service=None):
     execution.save()
     log("system", "system", f"shell {operation} on {device.name}", execution.status)
     return execution
+
+
+def restore_service(service):
+    """If limited/blocked, run that device's unlimit/unblock shell and reactivate."""
+    if service.status not in ("limited", "blocked"):
+        return None
+    ops = getattr(service.device, "operations", None)
+    shell = None
+    operation = "unlimit" if service.status == "limited" else "unblock"
+    if ops:
+        shell = ops.unlimit_shell if operation == "unlimit" else ops.unblock_shell
+    execution = run_shell_execution(service.device, shell, operation, service=service)
+    service.status = "active"
+    service.save(update_fields=["status", "updated_at"])
+    return execution

@@ -8,7 +8,7 @@ from django.core.mail import send_mail
 from django.utils import timezone
 
 from . import nfsen
-from .common import log, run_shell_execution
+from .common import log, restore_service, run_shell_execution
 from .models import AlertFiring, Monitor, Service, SystemSettings, TrafficAlert, TrafficSample
 from .sms import render_template, send_sms
 
@@ -85,9 +85,8 @@ def monthly_reset():
             service.used_bytes = 0
             service.extra_traffic_bytes = 0
             service.period_start = today
-            if service.status in ("limited", "blocked"):
-                service.status = "active"
             service.save()
+            restore_service(service)
             count += 1
     log("system", "system", "monthly reset", str(count))
     return {"reset": count}
