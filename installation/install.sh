@@ -269,7 +269,7 @@ chmod 750 "${ENV_DIR}"
 tick
 step "Downloading FlowDS source"
 # ------------------------------------------------------------------- source
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || echo /tmp)"
 LOCAL_SRC=""
 if [ -f "${SCRIPT_DIR}/../backend/manage.py" ] && [ -f "${SCRIPT_DIR}/../frontend/package.json" ]; then
     LOCAL_SRC="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -361,8 +361,24 @@ for _ in $(seq 1 30); do
 done
 mysqladmin --protocol=socket -u root ping >/dev/null 2>&1 \
     || die "MySQL did not start. Check: systemctl status mysql (or mysqld)."
+# Root auth: distro MySQL allows socket auth; official MySQL generates a
+# temporary root password in /var/log/mysqld.log that must be changed first.
+MYSQL_ROOT=(mysql --protocol=socket -u root)
+if [ -n "${FLOWDS_MYSQL_ROOT_PASSWORD:-}" ]; then
+    MYSQL_ROOT+=("-p${FLOWDS_MYSQL_ROOT_PASSWORD}")
+fi
+if ! "${MYSQL_ROOT[@]}" -e "SELECT 1" >/dev/null 2>&1; then
+    TEMP_PASS="$(grep -h "temporary password" /var/log/mysqld.log 2>/dev/null | tail -n1 | awk '{print $NF}')"
+    [ -n "${TEMP_PASS}" ] || die "MySQL root login failed and no temporary password was found in /var/log/mysqld.log."
+    ROOT_PASS="$(gen_secret)"
+    mysql --protocol=socket -u root --connect-expired-password -p"${TEMP_PASS}" \
+        -e "ALTER USER 'root'@'localhost' IDENTIFIED BY '${ROOT_PASS}';" \
+        || die "Changing the temporary MySQL root password failed."
+    printf 'FLOWDS_MYSQL_ROOT_PASSWORD=%s\n' "${ROOT_PASS}" >> "${ENV_FILE}"
+    MYSQL_ROOT=(mysql --protocol=socket -u root "-p${ROOT_PASS}")
+fi
 log "Creating FlowDS database and user in MySQL"
-mysql --protocol=socket -u root <<SQL
+"${MYSQL_ROOT[@]}" <<SQL
 CREATE DATABASE IF NOT EXISTS flowds CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE USER IF NOT EXISTS 'flowds'@'127.0.0.1' IDENTIFIED BY '${FLOWDS_DB_PASSWORD}';
 CREATE USER IF NOT EXISTS 'flowds'@'localhost' IDENTIFIED BY '${FLOWDS_DB_PASSWORD}';
