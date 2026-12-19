@@ -225,10 +225,15 @@ class ShellSerializer(serializers.ModelSerializer):
 
 
 class ExecutionSerializer(serializers.ModelSerializer):
+    error = serializers.SerializerMethodField()
+
+    def get_error(self, obj):
+        return getattr(obj, "error", "") or None
+
     class Meta:
         model = Execution
         fields = ["id", "device", "shell", "shell_name", "operation", "status", "log",
-                  "started_at", "finished_at"]
+                  "error", "started_at", "finished_at"]
 
 
 class MonitorSerializer(serializers.ModelSerializer):

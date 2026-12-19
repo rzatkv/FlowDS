@@ -428,6 +428,31 @@ class FlowDSTests(TestCase):
         service = Service.objects.get(pk=sid)
         self.assertEqual(service.total_bytes, 1500)
 
+    @patch("core.common.sshutil.run_commands")
+    def test_service_not_created_when_initial_op_fails(self, mock_run):
+        mock_run.return_value = (False, "Cannot apply output qos policy to sub-interface po2.2026\n",
+                                 "Cannot apply output qos policy to sub-interface po2.2026")
+        shell = Shell.objects.create(device=self.device, name="initial",
+                                     body="interface %interface_mode%\nservice-policy output %shape%")
+        DeviceOperations.objects.create(device=self.device, initial_shell=shell)
+        payload = {
+            "service_code": "S10", "server_name": "srv-10", "ip_addresses": "192.168.1.1/24",
+            "interface_type": "Port-channel", "interface_name": "2.2026", "bandwidth_mbps": 60,
+            "monthly_traffic_bytes": 1000, "traffic_calc": "both", "device": self.device.id,
+            "monitor": self.monitor.id, "customer": self.customer.id, "reset_monthly": True}
+        r = self.client.post("/api/v1/services/", payload, format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(Service.objects.count(), 0)
+        self.assertIn("Cannot apply output qos policy", r.data["diagnostic"])
+        self.assertEqual(r.data["initial_execution"]["status"], "failed")
+        # same behaviour through the public web service
+        raw = self._api_key(["services.write"])
+        r = APIClient().post("/api/v1/services/", payload, format="json",
+                             HTTP_AUTHORIZATION=f"Bearer {raw}")
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(Service.objects.count(), 0)
+        self.assertIn("Cannot apply output qos policy", r.data["diagnostic"])
+
     def test_service_validation(self):
         r = self.client.post("/api/v1/services/", {
             "service_code": "Sx", "server_name": "سرور", "ip_addresses": "",

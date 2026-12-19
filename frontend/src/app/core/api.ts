@@ -82,7 +82,10 @@ export class Api {
   private handle<T>(obs: Observable<T>, notify = true, path = ''): Observable<T> {
     return obs.pipe(catchError((err: unknown) => {
       const apiErr = toApiError(err, this.i18n);
-      if (notify && (apiErr.status !== 401 || path.startsWith('auth/'))) this.toasts.err(apiErr.detail);
+      if (notify && (apiErr.status !== 401 || path.startsWith('auth/'))) {
+        this.toasts.err(apiErr.diagnostic && !apiErr.detail.includes(apiErr.diagnostic)
+          ? `${apiErr.detail}: ${apiErr.diagnostic}` : apiErr.detail);
+      }
       return throwError(() => apiErr);
     }));
   }

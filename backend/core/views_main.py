@@ -13,7 +13,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from . import nfsen, sshutil
-from .common import AdminLogMixin, StaffPermission, confirm_delete, crud_map, log, run_shell_execution, restore_service
+from .common import (AdminLogMixin, StaffPermission, confirm_delete, crud_map, log,
+                     run_initial_or_delete, run_shell_execution, restore_service)
 from .crypto import encrypt
 from .docs_data import docs_payload, postman_collection
 from .messages import error_response, localize_text, ok_detail, request_language, translate
@@ -339,10 +340,16 @@ class ServiceViewSet(BaseViewSet):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         service = serializer.save(period_start=jalali_month_start())
-        log("admin", request.user.username, f"create service {service.server_name}", "", request)
-        ops = getattr(service.device, "operations", None)
-        execution = run_shell_execution(service.device, ops.initial_shell if ops else None,
-                                        "initial", service=service)
+        server_name = service.server_name
+        execution = run_initial_or_delete(service)
+        if execution.status == "failed":
+            log("admin", request.user.username, f"create service {server_name} failed",
+                execution.error, request)
+            response = error_response(request, "initial_operation_failed", 400,
+                                      diagnostic=execution.error or execution.log)
+            response.data["initial_execution"] = ExecutionSerializer(execution).data
+            return response
+        log("admin", request.user.username, f"create service {server_name}", "", request)
         data = self.get_serializer(service).data
         data["initial_execution"] = ExecutionSerializer(execution).data
         return Response(data, status=status.HTTP_201_CREATED)

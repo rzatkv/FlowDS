@@ -108,15 +108,32 @@ def run_shell_execution(device, shell, operation, service=None):
     if not shell:
         execution.status = "skipped"
         execution.log = "no shell configured"
+        execution.error = ""
         execution.finished_at = timezone.now()
         execution.save()
         return execution
     ok, full_log, error = sshutil.run_commands(device, commands, config_mode=True)
     execution.status = "success" if ok else "failed"
+    execution.error = "" if ok else (error or full_log.strip().splitlines()[-1] if full_log.strip() else "")
     execution.log = ("\n".join(skipped_notes) + "\n" + full_log) if skipped_notes else full_log
     execution.finished_at = timezone.now()
     execution.save()
     log("system", "system", f"shell {operation} on {device.name}", execution.status)
+    return execution
+
+
+def run_initial_or_delete(service):
+    """Run the device initial shell for a just-created service.
+
+    If it fails, the service must not exist at all: delete it (the
+    Execution log survives, it only references the device) and return
+    the failed execution so the caller can show the real device error.
+    """
+    ops = getattr(service.device, "operations", None)
+    execution = run_shell_execution(service.device, ops.initial_shell if ops else None,
+                                    "initial", service=service)
+    if execution.status == "failed":
+        service.delete()
     return execution
 
 

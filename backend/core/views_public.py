@@ -6,11 +6,12 @@ from rest_framework import permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .common import log, run_shell_execution, restore_service, control_service
+from .common import log, run_initial_or_delete, run_shell_execution, restore_service, control_service
 from .messages import error_response
 from .models import ApiKey, Customer, Service, TrafficPurchase
 from .pagination import StandardPagination
-from .serializers import CustomerSerializer, ServiceSerializer, TrafficPurchaseSerializer
+from .serializers import (CustomerSerializer, ExecutionSerializer, ServiceSerializer,
+                          TrafficPurchaseSerializer)
 from .stats import chart_data
 from .throttling import PublicApiRateThrottle
 from .tasks import jalali_month_start
@@ -116,10 +117,15 @@ class PublicServicesView(PublicView):
         serializer = ServiceSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         service = serializer.save(period_start=jalali_month_start())
-        ops = getattr(service.device, "operations", None)
-        run_shell_execution(service.device, ops.initial_shell if ops else None,
-                            "initial", service=service)
-        return Response(ServiceSerializer(service).data, status=status.HTTP_201_CREATED)
+        execution = run_initial_or_delete(service)
+        if execution.status == "failed":
+            response = error_response(request, "initial_operation_failed", 400,
+                                      diagnostic=execution.error or execution.log)
+            response.data["initial_execution"] = ExecutionSerializer(execution).data
+            return response
+        data = ServiceSerializer(service).data
+        data["initial_execution"] = ExecutionSerializer(execution).data
+        return Response(data, status=status.HTTP_201_CREATED)
 
 
 class PublicServiceDetailView(PublicView):

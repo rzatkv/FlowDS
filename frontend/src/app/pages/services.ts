@@ -624,8 +624,8 @@ export class ServicesPage {
     if (failed) {
       const detail = exec.error?.trim();
       this.toasts.err(detail
-        ? `${this.i18n.t('سرویس افزوده شد، اما عملیات ایجاد اولیه ناموفق بود:', 'Service added, but the initial operation failed:')} ${detail}`
-        : this.i18n.t('سرویس افزوده شد، اما عملیات ایجاد اولیه ناموفق بود.', 'Service added, but the initial operation failed.'));
+        ? `${this.i18n.t('راه‌اندازی اولیه ناموفق بود؛ سرویس ساخته نشد:', 'Initial operation failed; the service was not created:')} ${detail}`
+        : this.i18n.t('راه‌اندازی اولیه ناموفق بود؛ سرویس ساخته نشد.', 'Initial operation failed; the service was not created.'));
     } else {
       this.toasts.ok(this.i18n.t(
         'سرویس افزوده شد و عملیات ایجاد اولیه اجرا شد.',
