@@ -643,7 +643,7 @@ export class SettingsPage implements OnInit {
 
 @Component({
   selector: 'app-profile-page', standalone: true,
-  imports: [FormsModule, Icon],
+  imports: [FormsModule, Icon, Modal],
   template: `
   <section class="page settings-page">
     <div class="page-head settings-head">
@@ -708,30 +708,43 @@ export class SettingsPage implements OnInit {
         </div>
       </form>
 
-      <form class="card settings-card" (ngSubmit)="changePassword()">
+      <div class="card settings-card">
         <h2 class="settings-title">
           <app-icon name="lock" [size]="21" />{{ i18n.t('تغییر رمز عبور', 'Change password') }}
         </h2>
-        <div class="form-grid">
+        <p class="muted">{{ i18n.t('برای امنیت حساب، رمز عبور فعلی و رمز عبور جدید را در پنجره تغییر رمز وارد کنید.', 'For account security, enter your current and new password in the change-password window.') }}</p>
+        <div style="display:flex;justify-content:flex-end;margin-top:18px">
+          <button type="button" class="btn btn-primary" (click)="openPassword()">
+            <app-icon name="lock" [size]="18" />{{ i18n.t('تغییر رمز عبور', 'Change password') }}
+          </button>
+        </div>
+      </div>
+
+      <app-modal [open]="passwordOpen()" [title]="i18n.t('تغییر رمز عبور', 'Change password')"
+                 (close)="closePassword()">
+        <form (ngSubmit)="changePassword()">
           <div class="field">
             <label>{{ i18n.t('رمز عبور فعلی', 'Current password') }}</label>
             <input class="input" dir="ltr" type="password" [(ngModel)]="password.current" name="current_password"
-                   required autocomplete="current-password" [class.invalid]="!!errors()['current_password']">
+                   required autocomplete="current-password" autofocus [class.invalid]="!!errors()['current_password']">
             @if (errors()['current_password']) { <span class="field-error">{{ errors()['current_password'][0] }}</span> }
           </div>
-          <div class="field">
+          <div class="field" style="margin-top:16px">
             <label>{{ i18n.t('رمز عبور جدید', 'New password') }}</label>
             <input class="input" dir="ltr" type="password" [(ngModel)]="password.next" name="new_password"
                    required autocomplete="new-password" [class.invalid]="!!errors()['new_password']">
             @if (errors()['new_password']) { <span class="field-error">{{ errors()['new_password'][0] }}</span> }
           </div>
-        </div>
-        <div style="display:flex;justify-content:flex-end;margin-top:18px">
-          <button type="submit" class="btn btn-primary" [disabled]="busy() || !password.current || !password.next">
-            <app-icon name="lock" [size]="18" />{{ i18n.t('تغییر رمز عبور', 'Change password') }}
-          </button>
-        </div>
-      </form>
+          <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:22px;flex-wrap:wrap">
+            <button type="button" class="btn" [disabled]="busy()" (click)="closePassword()">
+              {{ i18n.d('cancel') }}
+            </button>
+            <button type="submit" class="btn btn-primary" [disabled]="busy() || !password.current || !password.next">
+              <app-icon name="lock" [size]="18" />{{ i18n.t('تغییر رمز عبور', 'Change password') }}
+            </button>
+          </div>
+        </form>
+      </app-modal>
 
       <div class="card settings-card">
         <h2 class="settings-title">
@@ -917,6 +930,7 @@ export class ProfilePage implements OnInit {
     if (file) this.avatarPreview.set(URL.createObjectURL(file));
   }
   password = { current: '', next: '' };
+  passwordOpen = signal(false);
   code = '';
 
   ngOnInit(): void {
@@ -956,6 +970,19 @@ export class ProfilePage implements OnInit {
     });
   }
 
+  openPassword(): void {
+    this.password = { current: '', next: '' };
+    this.errors.set({});
+    this.passwordOpen.set(true);
+  }
+
+  closePassword(): void {
+    if (this.busy()) return;
+    this.passwordOpen.set(false);
+    this.password = { current: '', next: '' };
+    this.errors.set({});
+  }
+
   changePassword(): void {
     if (this.busy()) return;
     this.busy.set(true); this.errors.set({});
@@ -965,6 +992,7 @@ export class ProfilePage implements OnInit {
       next: () => {
         this.busy.set(false);
         this.password = { current: '', next: '' };
+        this.passwordOpen.set(false);
         this.toasts.ok(this.i18n.t('رمز عبور تغییر کرد.', 'Password changed.'));
       },
       error: (e: ApiError) => { this.busy.set(false); this.errors.set(e.fields ?? {}); },

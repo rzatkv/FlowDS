@@ -43,7 +43,7 @@ button{cursor:pointer}
 .glass{background:var(--glass);backdrop-filter:blur(18px) saturate(1.35);-webkit-backdrop-filter:blur(18px) saturate(1.35);border:1px solid var(--glass-border);box-shadow:var(--shadow)}
 .card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:0 8px 28px rgba(43,38,110,.07);padding:20px;min-width:0}
 html[data-mode="dark"] .card{box-shadow:0 8px 28px rgba(0,0,0,.30)}
-.page{padding:24px;max-width:1600px;margin:0 auto;width:100%;min-width:0;animation:page-in .45s cubic-bezier(.22,1,.36,1) both}
+.page{padding:24px;max-width:1600px;margin:0 auto;width:100%;min-width:0;animation:page-in .45s cubic-bezier(.22,1,.36,1) backwards}
 @keyframes page-in{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
 .page-head{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:20px}
 .page-head h1{font-size:26px;font-weight:800;margin:0}
@@ -464,3 +464,56 @@ html{-webkit-text-size-adjust:100%}
   table.tbl .ops .btn{width:100%;min-width:0;height:auto;min-height:42px;border-radius:14px;justify-content:center;white-space:normal;text-align:center;padding-inline:8px}
   table.tbl .usage-bar{min-width:110px}
 }
+
+/* ---------- Checkboxes (LicenseManagerPro style) ---------- */
+/* One beautiful checkbox everywhere: glass box, accent gradient when
+   checked, white tick, soft shadow, clear focus ring. Replaces the
+   plain browser checkbox on every page (login, dashboard customize,
+   staff permissions, settings, monitors, events, ...). */
+input[type="checkbox"]{
+  appearance:none;-webkit-appearance:none;
+  width:22px;height:22px;flex:none;margin:0;cursor:pointer;position:relative;
+  border-radius:7px;vertical-align:middle;
+  border:1.5px solid color-mix(in srgb,var(--accent) 35%,var(--border));
+  background:linear-gradient(165deg,color-mix(in srgb,#fff 55%,var(--surface)),
+    color-mix(in srgb,var(--accent) 7%,var(--surface-2)));
+  box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 60%,transparent),
+    inset 0 -2px 5px rgba(20,18,60,.08),0 3px 8px rgba(20,18,60,.10);
+  transition:background .2s,border-color .2s,box-shadow .2s,transform .15s;
+}
+input[type="checkbox"]:hover:not(:disabled){
+  border-color:var(--accent);
+  box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 60%,transparent),
+    0 5px 13px color-mix(in srgb,var(--accent) 30%,transparent);
+  transform:translateY(-1px);
+}
+input[type="checkbox"]:active:not(:disabled){transform:scale(.92)}
+input[type="checkbox"]:focus-visible{
+  outline:none;
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 30%,transparent),
+    0 5px 13px color-mix(in srgb,var(--accent) 30%,transparent);
+}
+input[type="checkbox"]:checked{
+  border-color:transparent;
+  background:var(--accent-gradient);
+  box-shadow:0 7px 16px color-mix(in srgb,var(--accent) 42%,transparent),
+    inset 0 1px 0 rgba(255,255,255,.45);
+}
+input[type="checkbox"]:checked::after{
+  content:"";position:absolute;inset:0;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 12.5l5 5L19.5 6.5'/%3E%3C/svg%3E") center/14px 14px no-repeat;
+  animation:check-pop .22s cubic-bezier(.34,1.56,.64,1) both;
+}
+input[type="checkbox"]:indeterminate{
+  border-color:transparent;background:var(--accent-gradient);
+  box-shadow:0 7px 16px color-mix(in srgb,var(--accent) 42%,transparent);
+}
+input[type="checkbox"]:indeterminate::after{
+  content:"";position:absolute;left:4px;right:4px;top:50%;height:3px;margin-top:-1.5px;
+  border-radius:999px;background:#fff;
+}
+input[type="checkbox"]:disabled{opacity:.45;cursor:not-allowed;transform:none}
+@keyframes check-pop{from{transform:scale(.4);opacity:0}to{transform:scale(1);opacity:1}}
+.check{gap:10px;font-weight:700;transition:color .15s}
+.check:hover{color:var(--accent)}
+.check input{width:22px;height:22px}
