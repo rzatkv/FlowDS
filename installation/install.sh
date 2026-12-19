@@ -174,20 +174,40 @@ sync_server_clock() {
         done
     fi
     if [ -n "${ntp_svc}" ]; then
-        systemctl enable --now "${ntp_svc}" >/dev/null 2>&1 \
-            || systemctl restart "${ntp_svc}" >/dev/null 2>&1 || true
+        # Extra reachable sources (the distro pool alone can be slow or
+        # blocked): chrony reads *.sources from its sourcedir on both
+        # families (/etc/chrony.d on RHEL, /etc/chrony/sources.d on Debian).
+        for src_dir in /etc/chrony.d /etc/chrony/sources.d; do
+            if [ -d "${src_dir}" ]; then
+                printf 'pool pool.ntp.org iburst\nserver time.cloudflare.com iburst\nserver time.google.com iburst\n' \
+                    > "${src_dir}/flowds.sources" || true
+                break
+            fi
+        done
+        systemctl enable "${ntp_svc}" >/dev/null 2>&1 || true
+        # Restart (not just start) so a repair also picks up new sources.
+        systemctl restart "${ntp_svc}" >/dev/null 2>&1 || true
         log "NTP synchronization service: ${ntp_svc}"
     else
         warn "No NTP synchronization service (chrony/systemd-timesyncd) could be installed."
     fi
     if have chronyc; then
-        # Step the clock now if it is off, instead of slewing for hours.
+        # Burst a few measurements, wait for chronyd to select a source,
+        # then step the clock if it is off instead of slewing for hours.
+        # makestep before any source is selected does nothing, which is
+        # why a single immediate makestep left the clock unsynchronized.
+        chronyc burst 4/4 >/dev/null 2>&1 || true
+        chronyc waitsync 20 0 0 2 >/dev/null 2>&1 || true
         chronyc makestep >/dev/null 2>&1 || true
     fi
     local i synced=""
-    for i in $(seq 1 15); do
+    for i in $(seq 1 30); do
         if have timedatectl; then
             synced="$(timedatectl show -p NTPSynchronized --value 2>/dev/null || true)"
+        fi
+        if [ "${synced}" != "yes" ] && have chronyc \
+            && chronyc tracking 2>/dev/null | grep -q '^Leap status *: Normal'; then
+            synced="yes"
         fi
         [ "${synced}" = "yes" ] && break
         sleep 2
@@ -341,6 +361,12 @@ fi
 mkdir -p "${BASE_DIR}" "${APP_DIR}" "${WWW_ROOT}" "${STATIC_ROOT}" "${MEDIA_ROOT}" \
          "${ENV_DIR}" /var/log/flowds /var/lib/flowds
 chown -R "${APP_USER}:${APP_USER}" "${BASE_DIR}" /var/log/flowds /var/lib/flowds
+# The env file is 0640 root:flowds, but that is useless if the app user
+# cannot traverse its directory: /etc/flowds must be group-owned by the
+# app user too, or sourcing the env file (worker verification) fails
+# with "Permission denied" even though systemd services start fine
+# (systemd reads EnvironmentFile as root before dropping privileges).
+chown "root:${APP_USER}" "${ENV_DIR}"
 chmod 750 "${ENV_DIR}"
 
 tick
@@ -499,10 +525,20 @@ SQL
 # persist default-time-zone after CONVERT_TZ proves they really work
 # (a named zone without tables would stop MySQL from starting).
 if have mysql_tzinfo_to_sql && [ -f "/usr/share/zoneinfo/${FLOWDS_TZ}" ]; then
-    mysql_tzinfo_to_sql "/usr/share/zoneinfo/${FLOWDS_TZ}" "${FLOWDS_TZ}" 2>/dev/null \
-        | "${MYSQL_ROOT[@]}" --force mysql >/dev/null 2>&1 || true
+    # Load Tehran AND UTC: CONVERT_TZ with a named zone needs BOTH zones
+    # in the tables, so loading Tehran alone made the check below return
+    # NULL and the installer wrongly reported the tables as unloadable.
+    # Errors go to the install log (stdout is already redirected there).
+    { mysql_tzinfo_to_sql "/usr/share/zoneinfo/${FLOWDS_TZ}" "${FLOWDS_TZ}"
+      mysql_tzinfo_to_sql /usr/share/zoneinfo/UTC UTC
+    } | "${MYSQL_ROOT[@]}" --force mysql || true
 fi
-MYSQL_TZ_OK="$("${MYSQL_ROOT[@]}" -N -e "SELECT CONVERT_TZ('2026-01-01 12:00:00','UTC','${FLOWDS_TZ}') IS NOT NULL" 2>/dev/null || echo 0)"
+MYSQL_TZ_OK="$("${MYSQL_ROOT[@]}" -N -e "SELECT CONVERT_TZ('2026-01-01 12:00:00','+00:00','${FLOWDS_TZ}') IS NOT NULL" 2>/dev/null || echo 0)"
+if [ "${MYSQL_TZ_OK}" != "1" ] && have mysql_tzinfo_to_sql && [ -d /usr/share/zoneinfo ]; then
+    # Fallback: load the whole zoneinfo tree (the documented full load).
+    mysql_tzinfo_to_sql /usr/share/zoneinfo | "${MYSQL_ROOT[@]}" --force mysql || true
+    MYSQL_TZ_OK="$("${MYSQL_ROOT[@]}" -N -e "SELECT CONVERT_TZ('2026-01-01 12:00:00','+00:00','${FLOWDS_TZ}') IS NOT NULL" 2>/dev/null || echo 0)"
+fi
 if [ "${MYSQL_TZ_OK}" = "1" ]; then
     "${MYSQL_ROOT[@]}" -e "SET GLOBAL time_zone = '${FLOWDS_TZ}';" || true
     for cnf_dir in /etc/mysql/conf.d /etc/my.cnf.d; do
@@ -561,7 +597,7 @@ manage() {
     # Read the env file as the app user (0640 root:flowds) so secrets never
     # pass through the root shell's exported environment.
     runuser -u "${APP_USER}" -- bash -c '
-        set -a; . "$1"; set +a; shift
+        set -a; . "$1" || exit 1; set +a; shift
         export DJANGO_SETTINGS_MODULE=flowds_prod_settings PYTHONDONTWRITEBYTECODE=1
         exec "$@"' _ "${ENV_FILE}" "${APP_DIR}/venv/bin/python" "${APP_DIR}/backend/manage.py" "$@"
 }
@@ -732,7 +768,7 @@ done
 # then fail clearly naming the worker that never answered.
 celery_ping() {
     runuser -u "${APP_USER}" -- bash -c '
-        set -a; . "$1"; set +a
+        set -a; . "$1" || exit 1; set +a
         export DJANGO_SETTINGS_MODULE=flowds_prod_settings PYTHONDONTWRITEBYTECODE=1
         cd "$2/backend" || exit 1
         exec "$2/venv/bin/celery" -A config.celery:app inspect ping --timeout=5' \
@@ -744,7 +780,8 @@ for _ in $(seq 1 10); do
     PING_OUT="$(celery_ping)"
     MISSING_WORKERS=""
     for worker in collect scheduler alerts; do
-        printf '%s\n' "${PING_OUT}" | grep -q "^-> ${worker}@" \
+        # Celery prints "->  collect@host: OK" (two spaces after ->).
+        printf '%s\n' "${PING_OUT}" | grep -Eq "^->[[:space:]]+${worker}@" \
             || MISSING_WORKERS="${MISSING_WORKERS} ${worker}"
     done
     [ -z "${MISSING_WORKERS}" ] && break
