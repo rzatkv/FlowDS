@@ -21,7 +21,7 @@ from .models import (ApiKey, ApiRole, Customer, Device, DeviceOperations, EmailT
                      LogEntry, Monitor, Service, Shell, StaffRole, SystemSettings, TerminalLog, TrafficAlert,
                      TrafficPurchase)
 from .permissions_catalog import catalog
-from .reports import make_pdf, make_txt, make_xlsx
+from .reports import make_api_docs_pdf, make_pdf, make_txt, make_xlsx
 from .serializers import (ApiKeySerializer, ApiRoleSerializer, CustomerSerializer, DeviceSerializer,
                           EmailTemplateSerializer, ExecutionSerializer, LogEntrySerializer,
                           MonitorSerializer, ServiceSerializer, ShellSerializer, StaffRoleSerializer,
@@ -623,10 +623,7 @@ class ApiDocsPdfView(APIView):
 
     def get(self, request):
         lang = _report_lang(request.query_params.get("lang", "fa"))
-        rows = []
-        for e in docs_payload()["endpoints"]:
-            title = e["title_fa"] if lang == "fa" else e["title_en"]
-            rows.append([e["method"], e["path"], e["permission"], title])
-        return _report_response("pdf", lang, "مستندات وب سرویس FlowDS", "FlowDS API Docs",
-                                ["متد", "مسیر", "دسترسی", "توضیح"],
-                                ["Method", "Path", "Permission", "Title"], rows)
+        content = make_api_docs_pdf(docs_payload(), lang)
+        response = HttpResponse(content, content_type="application/pdf")
+        response["Content-Disposition"] = f'attachment; filename="FlowDS-api-docs-{lang}.pdf"'
+        return response

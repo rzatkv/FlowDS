@@ -101,3 +101,120 @@ def make_pdf(title, headers, rows, lang="fa"):
     ]))
     doc.build([cell(title, title_style), Spacer(1, 6 * mm), table])
     return buf.getvalue()
+
+
+def make_api_docs_pdf(payload, lang="fa"):
+    """Full web-service docs PDF: intro, Bearer auth, permissions, every
+    endpoint with description, request/response samples, curl sample, errors.
+    fa is RTL with Vazirmatn; code/JSON blocks stay LTR monospace."""
+    import json as _json
+
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import (HRFlowable, KeepTogether, Paragraph,
+                                    SimpleDocTemplate, Spacer, Table, TableStyle)
+
+    fa = lang == "fa"
+    has_font = _register_fonts()
+    font = "Vazirmatn" if has_font else "Helvetica"
+    bold = "Vazirmatn-Bold" if has_font else "Helvetica-Bold"
+    align = 2 if fa else 0
+    title = "مستندات وب‌سرویس FlowDS" if fa else "FlowDS Web Service API Documentation"
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, rightMargin=16 * mm, leftMargin=16 * mm,
+                            topMargin=16 * mm, bottomMargin=16 * mm, title=title, author="FlowDS")
+    st = {
+        "title": ParagraphStyle("dt", fontName=bold, fontSize=19, leading=26, alignment=align),
+        "h": ParagraphStyle("dh", fontName=bold, fontSize=14, leading=20, alignment=align,
+                            spaceBefore=10, spaceAfter=4, textColor=colors.HexColor("#1f3a5f")),
+        "h3": ParagraphStyle("dh3", fontName=bold, fontSize=11, leading=16, alignment=align,
+                             spaceBefore=8, spaceAfter=3),
+        "body": ParagraphStyle("db", fontName=font, fontSize=10.5, leading=17, alignment=align),
+        "code": ParagraphStyle("dc", fontName="Courier", fontSize=8.5, leading=12, alignment=0,
+                               leftIndent=6, textColor=colors.HexColor("#10233b")),
+        "cell": ParagraphStyle("dcell", fontName=font, fontSize=9.5, leading=14, alignment=align),
+        "cellb": ParagraphStyle("dcellb", fontName=bold, fontSize=9.5, leading=14, alignment=align,
+                                textColor=colors.white),
+        "mono": ParagraphStyle("dmono", fontName="Courier", fontSize=9, leading=13, alignment=0),
+    }
+
+    def esc(text):
+        return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+    def para(text, style="body"):
+        value = _fa(text) if fa else str(text)
+        return Paragraph(esc(value).replace("\n", "<br/>"), st[style])
+
+    def code_block(text):
+        lines = [Paragraph(esc(ln).replace(" ", "&nbsp;") or "&nbsp;", st["code"])
+                 for ln in str(text).splitlines()]
+        table = Table([[lines]], colWidths=[doc.width])
+        table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#eef3f8")),
+            ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#b9c4d0")),
+            ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+            ("LEFTPADDING", (0, 0), (-1, -1), 8), ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+        ]))
+        return table
+
+    def data_table(headers, rows, widths):
+        if fa:
+            headers = list(reversed(headers))
+            rows = [list(reversed(r)) for r in rows]
+            widths = list(reversed(widths))
+        data = [[para(h, "cellb") for h in headers]]
+        for row in rows:
+            data.append([Paragraph(esc(_fa(c) if fa and not str(c).isascii() else c), st["cell"])
+                         if not str(c).isascii() or fa is False else Paragraph(esc(c), st["mono"])
+                         for c in row])
+        table = Table(data, colWidths=widths, repeatRows=1, hAlign="CENTER")
+        table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1f3a5f")),
+            ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#b9c4d0")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#eef3f8")]),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        return table
+
+    L = (lambda fa_text, en_text: fa_text if fa else en_text)
+    story = [para(title, "title"), Spacer(1, 4 * mm),
+             para(payload["intro"][lang]), Spacer(1, 3 * mm),
+             para(L("آدرس پایه:", "Base URL:") + " " + payload["base_url"]),
+             para(L("احراز هویت", "Authentication"), "h"),
+             para(payload["auth_text"][lang]), Spacer(1, 2 * mm),
+             code_block("Authorization: Bearer <token>"),
+             para(L("دسترسی‌ها", "Permissions"), "h"),
+             para(L("هر کلید وب‌سرویس یک نقش دارد و فقط متدهایی را می‌تواند صدا بزند که دسترسی آن‌ها در نقشش باشد.",
+                    "Each web-service key has a role and may call only the methods whose permission is in that role.")),
+             Spacer(1, 2 * mm),
+             data_table([L("دسترسی", "Permission"), L("توضیح", "Description")],
+                        [[code, fa_desc if fa else en_desc]
+                         for code, fa_desc, en_desc in payload["permissions"]],
+                        [doc.width * 0.38, doc.width * 0.62]),
+             para(L("متدها", "Methods"), "h")]
+    for e in payload["endpoints"]:
+        story.append(KeepTogether([
+            para(e["title_fa"] if fa else e["title_en"], "h3"),
+            code_block(f"{e['method']} {e['path']}\n{L('دسترسی', 'Permission')}: {e['permission']}"
+                       if not fa else f"{e['method']} {e['path']}\nPermission: {e['permission']}"),
+            Spacer(1, 1.5 * mm),
+            para(e.get("desc_fa" if fa else "desc_en", "")),
+        ]))
+        if e.get("request") is not None:
+            story += [para(L("نمونه درخواست", "Request sample"), "h3"),
+                      code_block(_json.dumps(e["request"], ensure_ascii=False, indent=2))]
+        story += [para(L("نمونه پاسخ", "Response sample"), "h3"),
+                  code_block(_json.dumps(e["response"], ensure_ascii=False, indent=2)),
+                  para(L("نمونه کد (curl)", "Code sample (curl)"), "h3"),
+                  code_block(e["samples"]["curl"]), Spacer(1, 3 * mm), HRFlowable(width="100%")]
+    story += [para(L("خطاها", "Errors"), "h"),
+              data_table([L("کد", "Code"), L("توضیح", "Description")],
+                         [[code, fa_desc if fa else en_desc]
+                          for code, fa_desc, en_desc in payload["errors"]],
+                         [doc.width * 0.18, doc.width * 0.82]),
+              Spacer(1, 3 * mm), para(payload["notes"][lang])]
+    doc.build(story)
+    return buf.getvalue()

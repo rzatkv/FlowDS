@@ -413,8 +413,11 @@ class FlowDSTests(TestCase):
         self.assertIn("Bearer", str(r.data))
         r = self.client.get("/api/v1/api-docs/postman/")
         self.assertEqual(r.status_code, 200)
-        r = self.client.get("/api/v1/reports/api-docs/?format=pdf&lang=fa")
-        self.assertEqual(r.status_code, 200)
+        for lang in ("fa", "en"):
+            r = self.client.get(f"/api/v1/reports/api-docs/?format=pdf&lang={lang}")
+            self.assertEqual(r.status_code, 200)
+            self.assertTrue(r.content.startswith(b"%PDF"))
+            self.assertGreater(len(r.content), 20000)  # full docs, not methods only
 
     # traffic units: decimal B/KB/MB/GB/TB, 1000 GB = 1 TB
     @patch("core.common.sshutil.run_commands")
