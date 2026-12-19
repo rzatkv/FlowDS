@@ -6,7 +6,7 @@ from rest_framework import serializers
 from .crypto import decrypt, encrypt
 from .models import (ApiKey, ApiRole, CalendarEvent, Customer, Device, EmailTemplate, Execution,
                      LogEntry,
-                     Monitor, Service, Shell, StaffProfile, StaffRole, TerminalLog, TrafficAlert,
+                     Monitor, Service, Shell, SystemSettings, StaffProfile, StaffRole, TerminalLog, TrafficAlert,
                      TrafficPurchase)
 from .shellrules import validate_shell
 from .units import bytes_to_gb, display as traffic_display, gb_to_bytes
@@ -42,8 +42,7 @@ def validate_avatar(file):
 def avatar_url_of(user, request=None):
     profile = getattr(user, "profile", None)
     if profile and profile.avatar:
-        url = profile.avatar.url
-        return request.build_absolute_uri(url) if request else url
+        return profile.avatar.url  # relative: same origin, no mixed-content
     return ""
 
 
@@ -181,15 +180,19 @@ class StaffSerializer(serializers.ModelSerializer):
 class DeviceSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, required=False, allow_blank=True)
     has_password = serializers.SerializerMethodField()
+    terminal_enabled = serializers.SerializerMethodField()
 
     class Meta:
         model = Device
         fields = ["id", "name", "ip", "ssh_port", "username", "password", "has_password",
-                  "model", "hostname", "os_version", "created_at", "updated_at"]
+                  "model", "hostname", "os_version", "terminal_enabled", "created_at", "updated_at"]
         read_only_fields = ["model", "hostname", "os_version"]
 
     def get_has_password(self, obj):
         return bool(obj.password_enc)
+
+    def get_terminal_enabled(self, obj):
+        return SystemSettings.load().terminal_allowed(obj)
 
     def create(self, validated):
         password = validated.pop("password", "")
@@ -268,7 +271,7 @@ class ServiceSerializer(serializers.ModelSerializer):
     percent_used = serializers.ReadOnlyField()
     total_bytes = serializers.ReadOnlyField()
     bandwidth_display = serializers.SerializerMethodField()
-    # Traffic is in gigabytes (1 GB = 1024**3 bytes); under 1 GB -> MB display.
+    # Traffic display is decimal B/KB/MB/GB/TB; exactly 1000 GB = 1 TB.
     # `monthly_traffic_gb` is also accepted as input (see to_internal_value).
     monthly_traffic_gb = serializers.SerializerMethodField()
     used_gb = serializers.SerializerMethodField()

@@ -5,7 +5,7 @@ from django.utils import timezone
 
 from .models import Customer, Service, TrafficPurchase, TrafficSample
 from .tasks import jalali_month_start
-from .units import GB, MB, bytes_to_gb, display
+from .units import GB, UNITS, bytes_to_gb, display
 
 
 def _entry(name, value):
@@ -15,10 +15,10 @@ def _entry(name, value):
 
 
 def _series(name, data):
-    """Bytes kept for compatibility; GB data + unit hint (MB if max < 1 GB)."""
+    """Bytes kept for compatibility; GB data + decimal unit hint by max."""
     values = [int(v or 0) for v in data]
-    unit = "MB" if (max(values) if values else 0) < GB else "GB"
-    divisor = MB if unit == "MB" else GB
+    peak = max(values) if values else 0
+    unit, divisor = next(((u, sz) for u, sz in UNITS if peak >= sz), ("B", 1))
     return {"name": name, "data": values,
             "data_gb": [round(v / GB, 4) for v in values],
             "display_data": [round(v / divisor, 3) for v in values],

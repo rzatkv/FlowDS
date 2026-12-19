@@ -7,7 +7,7 @@ import { Modal } from '../shared/ui';
 import { Theme } from '../core/theme';
 import { Icon } from '../shared/icon';
 
-type SettingsTab = 'general' | 'captcha' | 'sms' | 'theme' | 'session' | 'languages' | 'connections';
+type SettingsTab = 'general' | 'captcha' | 'sms' | 'theme' | 'session' | 'languages' | 'connections' | 'security';
 
 function pick(obj: Record<string, unknown>, keys: string[]): unknown {
   for (const k of keys) if (obj[k] !== undefined && obj[k] !== null) return obj[k];
@@ -295,6 +295,32 @@ function asText(v: unknown): string { return typeof v === 'string' ? v : v === u
         </div>
       }
 
+      @if (tab() === 'security') {
+        <div class="settings-panel settings-stack">
+          <div class="settings-section">
+            <label class="check settings-check">
+              <input type="checkbox" [(ngModel)]="form.terminal_enabled" name="terminal_enabled">
+              <app-icon name="terminal" [size]="19" />
+              <span>{{ i18n.t('ترمینال دستگاه‌ها فعال باشد', 'Enable device terminal') }}</span>
+            </label>
+            <p class="muted">{{ i18n.t('وقتی خاموش است، تب ترمینال برای هیچ دستگاهی نشان داده نمی‌شود. اگر دستگاهی انتخاب شود، ترمینال فقط برای همان دستگاه‌ها فعال است؛ بدون انتخاب، برای همه دستگاه‌ها فعال است.', 'When off, the terminal tab is hidden for every device. If devices are selected, the terminal works only on those; with no selection it works on all devices.') }}</p>
+            @if (form.terminal_enabled) {
+              <div class="field">
+                <label>{{ i18n.t('فقط این دستگاه‌ها (اختیاری)', 'Only these devices (optional)') }}</label>
+                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                  @for (d of terminalDevices(); track d.id) {
+                    <button type="button" class="btn btn-sm" [class.btn-primary]="form.terminal_device_ids.includes(d.id)"
+                            (click)="toggleTerminalDevice(d.id)">{{ d.name }}</button>
+                  } @empty {
+                    <span class="muted">{{ i18n.t('دستگاهی ثبت نشده است.', 'No devices registered.') }}</span>
+                  }
+                </div>
+              </div>
+            }
+          </div>
+        </div>
+      }
+
       <div class="settings-savebar">
         <button type="button" class="btn btn-primary" [disabled]="busy()" (click)="save()">
           <app-icon name="check" [size]="18" />{{ i18n.d('save') }}
@@ -421,6 +447,7 @@ export class SettingsPage implements OnInit {
     { id: 'theme', icon: 'palette', fa: 'تم', en: 'Theme', descFa: 'حالت نمایش و رنگ تم', descEn: 'Display mode and theme color' },
     { id: 'session', icon: 'lock', fa: 'نشست', en: 'Session', descFa: 'مدت نشست پرسنل', descEn: 'Staff session duration' },
     { id: 'languages', icon: 'globe', fa: 'زبان‌ها', en: 'Languages', descFa: 'ویرایش ترجمه‌ها', descEn: 'Edit translations' },
+    { id: 'security', icon: 'shield', fa: 'امنیت', en: 'Security', descFa: 'ترمینال دستگاه‌ها', descEn: 'Device terminal' },
   ];
   tab = signal<SettingsTab>('general');
   loading = signal(true);
@@ -431,6 +458,7 @@ export class SettingsPage implements OnInit {
   langSearch = '';
   langPage = signal(1);
   editTextKey = signal('');
+  terminalDevices = signal<{ id: number; name: string }[]>([]);
   editTextValue = '';
   form = {
     panel_name_fa: '', panel_name_en: '', language: 'fa' as Lang,
@@ -440,6 +468,7 @@ export class SettingsPage implements OnInit {
     sms_from: '', sms_api_key: '', sms_pattern: '', sms_template: '', session_duration_hours: 24,
     google_login_enabled: false, google_client_id: '',
     telegram_login_enabled: false, telegram_bot_username: '', telegram_bot_token: '',
+    terminal_enabled: true, terminal_device_ids: [] as number[],
   };
 
   ngOnInit(): void {
@@ -447,6 +476,8 @@ export class SettingsPage implements OnInit {
       next: (s) => { this.apply(s ?? {}); this.loading.set(false); },
       error: () => this.loading.set(false),
     });
+    this.api.get<{ results: { id: number; name: string }[] }>('devices/', { page: 1, page_size: 100 })
+      .subscribe({ next: (r) => this.terminalDevices.set(r.results ?? []), error: () => this.terminalDevices.set([]) });
   }
 
   private apply(s: Record<string, unknown>): void {
@@ -469,6 +500,9 @@ export class SettingsPage implements OnInit {
     this.form.google_client_id = asText(pick(s, ['google_client_id']));
     this.form.telegram_login_enabled = asBool(pick(s, ['telegram_login_enabled']));
     this.form.telegram_bot_username = asText(pick(s, ['telegram_bot_username']));
+    this.form.terminal_enabled = pick(s, ['terminal_enabled']) === undefined ? true : asBool(pick(s, ['terminal_enabled']));
+    const termIds = pick(s, ['terminal_device_ids']);
+    this.form.terminal_device_ids = Array.isArray(termIds) ? termIds.filter((x): x is number => typeof x === 'number') : [];
     this.secretSaved.telegram = asBool(pick(s, ['has_telegram_bot_token', 'telegram_bot_token_set']));
     this.secretSaved.google = asBool(pick(s, ['google_captcha_secret_set', 'has_google_secret', 'has_google_captcha_secret']));
     this.secretSaved.smsPassword = asBool(pick(s, ['sms_password_set', 'has_sms_password']));
@@ -551,6 +585,12 @@ export class SettingsPage implements OnInit {
     });
   }
 
+  toggleTerminalDevice(id: number): void {
+    this.form.terminal_device_ids = this.form.terminal_device_ids.includes(id)
+      ? this.form.terminal_device_ids.filter((x) => x !== id)
+      : [...this.form.terminal_device_ids, id];
+  }
+
   save(): void {
     if (this.busy()) return;
     this.busy.set(true); this.errors.set({});
@@ -570,6 +610,8 @@ export class SettingsPage implements OnInit {
       sms_sender: this.form.sms_from.trim(),
       sms_pattern: this.form.sms_pattern.trim(),
       sms_template: this.form.sms_template,
+      terminal_enabled: this.form.terminal_enabled,
+      terminal_device_ids: this.form.terminal_device_ids,
       session_hours: Math.min(720, Math.max(1, Math.round(this.form.session_duration_hours || 24))),
     };
     // Only non-empty secret fields are sent, so saved secrets stay untouched.
@@ -606,20 +648,27 @@ export class SettingsPage implements OnInit {
         <h2 class="settings-title">
           <app-icon name="profile" [size]="21" />{{ i18n.t('اطلاعات پروفایل', 'Profile information') }}
         </h2>
+        <div class="profile-hero">
+          <span class="profile-avatar">
+            @if (avatarPreview()) { <img [src]="avatarPreview()" alt=""> }
+            @else { <app-icon name="profile" [size]="44" /> }
+            <label class="profile-avatar-btn" [attr.aria-label]="i18n.t('تغییر عکس', 'Change photo')">
+              <app-icon name="edit" [size]="16" />
+              <input type="file" accept="image/png,image/jpeg,image/webp" (change)="pickAvatar($event)" hidden>
+            </label>
+          </span>
+          <div class="profile-hero-text">
+            <strong>{{ form.first_name }} {{ form.last_name }}</strong>
+            <span dir="ltr">{{ form.username }}</span>
+            @if (errors()['avatar']) { <span class="field-error">{{ errors()['avatar'][0] }}</span> }
+          </div>
+        </div>
         <div class="form-grid">
           <div class="field">
             <label>{{ i18n.t('نام کاربری', 'Username') }}</label>
             <input class="input" dir="ltr" [(ngModel)]="form.username" name="username" required
                    [class.invalid]="!!errors()['username']" autocomplete="username">
             @if (errors()['username']) { <span class="field-error">{{ errors()['username'][0] }}</span> }
-          </div>
-          <div class="field">
-            <label>{{ i18n.t('عکس کاربری', 'Profile photo') }}</label>
-            <span style="display:flex;align-items:center;gap:10px">
-              @if (avatarPreview()) { <img [src]="avatarPreview()" alt="" width="48" height="48" style="border-radius:16px;object-fit:cover"> }
-              <input class="input" type="file" accept="image/png,image/jpeg,image/webp" (change)="pickAvatar($event)">
-            </span>
-            @if (errors()['avatar']) { <span class="field-error">{{ errors()['avatar'][0] }}</span> }
           </div>
           <div class="field">
             <label>{{ i18n.t('نام', 'First name') }}</label>
@@ -813,6 +862,19 @@ export class SettingsPage implements OnInit {
       border-top:1px solid color-mix(in srgb,var(--accent) 13%,var(--border))}
     .settings-title{margin:0 0 18px;display:flex;gap:9px;align-items:center;flex-wrap:wrap;
       font-size:18px;font-weight:900}
+    .profile-hero{display:flex;align-items:center;gap:20px;padding:22px;margin-bottom:22px;border-radius:20px;
+      border:1px solid color-mix(in srgb,var(--accent) 16%,var(--border));
+      background:linear-gradient(135deg,var(--accent-soft),color-mix(in srgb,var(--accent) 6%,var(--surface)))}
+    .profile-avatar{position:relative;width:104px;height:104px;flex:none;border-radius:30px;display:grid;place-items:center;
+      color:#fff;background:var(--accent-gradient);box-shadow:0 18px 38px color-mix(in srgb,var(--accent) 40%,transparent)}
+    .profile-avatar img{width:100%;height:100%;border-radius:30px;object-fit:cover}
+    .profile-avatar-btn{position:absolute;inset-inline-end:-8px;bottom:-8px;width:36px;height:36px;border-radius:13px;
+      display:grid;place-items:center;cursor:pointer;color:#fff;background:var(--accent-gradient);
+      border:3px solid var(--surface);box-shadow:0 10px 22px color-mix(in srgb,var(--accent) 40%,transparent)}
+    .profile-hero-text{display:grid;gap:4px;min-width:0}
+    .profile-hero-text strong{font-size:22px;font-weight:900}
+    .profile-hero-text span{color:var(--muted)}
+    @media (max-width:700px){.profile-hero{flex-direction:column;text-align:center;padding:18px}}
     .settings-title app-icon{color:var(--accent)}
     @media (max-width:700px){
       .settings-card{padding:16px;border-radius:20px}

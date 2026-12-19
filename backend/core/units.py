@@ -1,13 +1,16 @@
-"""Traffic units: gigabytes are the working unit (Reza, 2026-12-19).
+"""Traffic units: decimal display (Reza, 2026-12-19).
 
-1 GB = 1024**3 bytes, 1 MB = 1024**2 bytes. Storage and NfSen collection
-stay in bytes (source truth); conversion happens at the API/presentation
-layer only. Values under 1 GB are displayed in MB.
+B, KB, MB, GB, TB with decimal thresholds: exactly 1000 GB = 1 TB
+(and 1000 B = 1 KB, 1000 KB = 1 MB, 1000 MB = 1 GB). Storage and
+NfSen collection stay in bytes; only presentation/conversion is decimal.
 """
 import math
 
-GB = 1024 ** 3
-MB = 1024 ** 2
+KB = 1000
+MB = 1000 ** 2
+GB = 1000 ** 3
+TB = 1000 ** 4
+UNITS = [("TB", TB), ("GB", GB), ("MB", MB), ("KB", KB), ("B", 1)]
 
 
 def bytes_to_gb(value):
@@ -19,18 +22,20 @@ def bytes_to_mb(value):
 
 
 def display(value):
-    """{value, unit} choosing MB when under 1 GB."""
+    """{value, unit} with decimal thresholds; 1000 GB shows as 1 TB."""
     amount = int(value or 0)
-    if abs(amount) < GB:
-        return {"value": bytes_to_mb(amount), "unit": "MB"}
-    return {"value": round(amount / GB, 3), "unit": "GB"}
+    for unit, size in UNITS:
+        if abs(amount) >= size:
+            return {"value": round(amount / size, 3), "unit": unit}
+    return {"value": 0, "unit": "B"}
 
 
 def format_traffic(value, lang="fa"):
     shown = display(value)
     number = f"{shown['value']:g}"
     if lang == "fa":
-        unit = "گیگابایت" if shown["unit"] == "GB" else "مگابایت"
+        unit = {"B": "بایت", "KB": "کیلوبایت", "MB": "مگابایت",
+                "GB": "گیگابایت", "TB": "ترابایت"}[shown["unit"]]
         return f"{number} {unit}"
     return f"{number} {shown['unit']}"
 

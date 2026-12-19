@@ -390,6 +390,8 @@ class SettingsView(APIView):
             "panel_name_fa": settings.panel_name_fa,
             "panel_name_en": settings.panel_name_en,
             "session_hours": settings.session_hours,
+            "terminal_enabled": settings.terminal_enabled,
+            "terminal_device_ids": settings.terminal_device_ids or [],
         }
 
     def get(self, request):
@@ -419,6 +421,16 @@ class SettingsView(APIView):
             settings.session_hours = value
         if "language" in request.data and request.data["language"] not in LANGUAGE_CODES:
             return error_response(request, "language_unsupported", status.HTTP_400_BAD_REQUEST, field="language")
+        if "terminal_enabled" in request.data:
+            settings.terminal_enabled = bool(request.data["terminal_enabled"])
+        if "terminal_device_ids" in request.data:
+            from .models import Device
+            raw = request.data["terminal_device_ids"]
+            if not isinstance(raw, list) or any(isinstance(x, bool) or not isinstance(x, int) for x in raw):
+                return error_response(request, "validation_error", status.HTTP_400_BAD_REQUEST,
+                                      field="terminal_device_ids")
+            settings.terminal_device_ids = list(
+                Device.objects.filter(id__in=raw).values_list("id", flat=True))
         plain = ["captcha_google_enabled", "captcha_custom_enabled", "google_site_key",
                  "google_client_id", "google_login_enabled", "telegram_bot_username",
                  "telegram_login_enabled", "sms_provider", "sms_username", "sms_sender",

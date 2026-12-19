@@ -18,7 +18,7 @@ from .crypto import encrypt
 from .docs_data import docs_payload, postman_collection
 from .messages import error_response, localize_text, ok_detail, request_language, translate
 from .models import (ApiKey, ApiRole, Customer, Device, DeviceOperations, EmailTemplate, Execution,
-                     LogEntry, Monitor, Service, Shell, StaffRole, TerminalLog, TrafficAlert,
+                     LogEntry, Monitor, Service, Shell, StaffRole, SystemSettings, TerminalLog, TrafficAlert,
                      TrafficPurchase)
 from .permissions_catalog import catalog
 from .reports import make_pdf, make_txt, make_xlsx
@@ -151,13 +151,20 @@ class DeviceViewSet(BaseViewSet):
     def terminal(self, request, pk=None):
         device = self.get_object()
         command = str(request.data.get("command", "")).strip()
+        if not SystemSettings.load().terminal_allowed(device):
+            TerminalLog.objects.create(device=device, actor=request.user.username, command=command,
+                                       output="ترمینال برای این دستگاه غیرفعال است", blocked=True)
+            log("terminal", request.user.username, f"terminal disabled {device.name}", command, request)
+            detail = translate("terminal_disabled", request_language(request))
+            return Response({"ok": False, "output": "", "error": detail, "detail": detail,
+                             "code": "terminal_disabled", "blocked": True}, status=403)
         if terminal_blocked(command):
             TerminalLog.objects.create(device=device, actor=request.user.username, command=command,
-                                       output="دستور پر ریسک مجاز نیست", blocked=True)
+                                       output="دستور reload مجاز نیست", blocked=True)
             log("terminal", request.user.username, f"terminal blocked {device.name}", command, request)
-            detail = translate("shell_forbidden", request_language(request))
+            detail = translate("terminal_reload_forbidden", request_language(request))
             return Response({"ok": False, "output": "", "error": detail, "detail": detail,
-                             "code": "shell_forbidden", "blocked": True}, status=400)
+                             "code": "terminal_reload_forbidden", "blocked": True}, status=400)
         result = sshutil.run_terminal_command(device, command)
         TerminalLog.objects.create(device=device, actor=request.user.username, command=command,
                                    output=result["output"], blocked=False)
@@ -561,7 +568,7 @@ class CustomersReportView(APIView):
                                 ["شناسه مشتری", "نام و نام خانوادگی", "نام شرکت", "ایمیل", "شماره همراه",
                                  "تعداد سرویس", "مصرف ترافیک (گیگابایت/مگابایت)", "تاریخ ثبت (شمسی)"],
                                 ["Customer Code", "Full Name", "Company", "Email", "Phone", "Services",
-                                 "Used Traffic (GB/MB)", "Created (Gregorian)"], rows)
+                                 "Used Traffic (B/KB/MB/GB/TB)", "Created (Gregorian)"], rows)
 
 
 class ServicesReportView(APIView):
@@ -588,7 +595,7 @@ class ServicesReportView(APIView):
                                  "کل ترافیک (گیگابایت/مگابایت)", "مصرف (گیگابایت/مگابایت)",
                                  "باقی‌مانده (گیگابایت/مگابایت)", "درصد مصرف", "وضعیت", "تاریخ ثبت (شمسی)"],
                                 ["Service Code", "Server", "Customer", "Interface", "Bandwidth",
-                                 "Total Traffic (GB/MB)", "Used (GB/MB)", "Remaining (GB/MB)",
+                                 "Total Traffic (B/KB/MB/GB/TB)", "Used (B/KB/MB/GB/TB)", "Remaining (B/KB/MB/GB/TB)",
                                  "Percent", "Status", "Created (Gregorian)"], rows)
 
 

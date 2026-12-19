@@ -11,7 +11,7 @@ import { ConfirmDelete, Modal, Pager } from '../shared/ui';
 interface Device {
   id: number; name: string; ip: string; ssh_port: number; username: string;
   has_password: boolean; model: string | null; hostname: string | null;
-  os_version: string | null; created_at: string; updated_at: string;
+  os_version: string | null; terminal_enabled?: boolean; created_at: string; updated_at: string;
 }
 interface TestResult {
   ok: boolean; output: string | null; error: string | null;
@@ -203,9 +203,11 @@ type OperationKey = keyof Operations;
       <button type="button" class="tab-btn" [class.active]="manageTab() === 'executions'" (click)="setTab('executions')">
         <app-icon name="history" [size]="17" /> {{ i18n.t('تاریخچه اجرا', 'Execution history') }}
       </button>
-      <button type="button" class="tab-btn" [class.active]="manageTab() === 'terminal'" (click)="setTab('terminal')">
-        <app-icon name="terminal" [size]="17" /> {{ i18n.t('ترمینال دستگاه', 'Device terminal') }}
-      </button>
+      @if (manageDevice()?.terminal_enabled) {
+        <button type="button" class="tab-btn" [class.active]="manageTab() === 'terminal'" (click)="setTab('terminal')">
+          <app-icon name="terminal" [size]="17" /> {{ i18n.t('ترمینال دستگاه', 'Device terminal') }}
+        </button>
+      }
     </div>
 
     @if (manageTab() === 'operations') {
@@ -324,18 +326,19 @@ type OperationKey = keyof Operations;
       </div>
     }
 
-    @if (manageTab() === 'terminal') {
-      <p class="muted">{{ i18n.t('دستور را وارد کنید؛ دستورات پرریسک مسدود هستند و هر دستور ثبت می‌شود.', 'Enter a command; high-risk commands are blocked and every command is logged.') }}</p>
-      <div #termBox class="terminal" style="min-height:220px">{{ terminalText() }}</div>
-      <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap">
-        <input class="input mono" dir="ltr" style="flex:1 1 220px" [(ngModel)]="termCommand"
-               (keyup.enter)="sendTerminal()" [disabled]="termBusy()"
-               [placeholder]="i18n.t('دستور…', 'Command…')" [attr.aria-label]="i18n.t('دستور ترمینال', 'Terminal command')"
-               autocomplete="off" spellcheck="false">
-        <button type="button" class="btn btn-primary" [disabled]="termBusy() || !termCommand.trim()" (click)="sendTerminal()">
-          <app-icon name="play" [size]="18" />{{ i18n.t('اجرا', 'Run') }}
-        </button>
+    @if (manageTab() === 'terminal' && manageDevice()?.terminal_enabled) {
+      <div class="device-terminal" dir="ltr" (click)="focusTerminal()">
+        <div #termBox class="device-terminal-output">{{ terminalText() }}</div>
+        <div class="device-terminal-line">
+          <span class="device-terminal-prompt">{{ terminalPrompt() }}</span>
+          <input #termInput class="device-terminal-input" [(ngModel)]="termCommand"
+                 (keydown)="onTerminalKey($event)" [disabled]="termBusy()"
+                 [attr.aria-label]="i18n.t('دستور ترمینال', 'Terminal command')"
+                 autocomplete="off" autocapitalize="off" spellcheck="false">
+          @if (termBusy()) { <span class="device-terminal-busy">…</span> }
+        </div>
       </div>
+      <p class="muted" style="margin-top:10px">{{ i18n.t('فقط دستور reload مجاز نیست؛ هر دستور ثبت می‌شود.', 'Only the reload command is not allowed; every command is logged.') }}</p>
     }
   </app-modal>
 
@@ -491,6 +494,9 @@ export class DevicesPage {
   termCommand = '';
   termBusy = signal(false);
   @ViewChild('termBox') termBox?: ElementRef<HTMLDivElement>;
+  @ViewChild('termInput') termInput?: ElementRef<HTMLInputElement>;
+  private termHistory: string[] = [];
+  private termHistoryIdx = -1;
 
   constructor() { this.load(); }
 
@@ -608,7 +614,9 @@ export class DevicesPage {
     this.loadExecutions();
   }
   setTab(tab: ManageTab): void {
+    if (tab === 'terminal' && !this.manageDevice()?.terminal_enabled) tab = 'operations';
     this.manageTab.set(tab);
+    if (tab === 'terminal') setTimeout(() => this.focusTerminal(), 60);
     if (tab === 'operations') { this.loadOperations(); this.loadAllShells(); }
     if (tab === 'shells') this.loadShells();
     if (tab === 'executions') this.loadExecutions();
@@ -793,29 +801,51 @@ export class DevicesPage {
     return entry ? this.i18n.t(entry.fa, entry.en) : status;
   }
 
+  terminalPrompt(): string {
+    const d = this.manageDevice();
+    return `${d?.hostname || d?.name || 'device'}#`;
+  }
+  focusTerminal(): void { this.termInput?.nativeElement.focus(); }
+  onTerminalKey(event: KeyboardEvent): void {
+    if (event.key === 'Enter') { event.preventDefault(); this.sendTerminal(); return; }
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      event.preventDefault();
+      if (!this.termHistory.length) return;
+      this.termHistoryIdx = event.key === 'ArrowUp'
+        ? Math.max(0, this.termHistoryIdx < 0 ? this.termHistory.length - 1 : this.termHistoryIdx - 1)
+        : Math.min(this.termHistory.length, this.termHistoryIdx + 1);
+      this.termCommand = this.termHistory[this.termHistoryIdx] ?? '';
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'l') {
+      event.preventDefault(); this.terminalText.set('');
+    }
+  }
   sendTerminal(): void {
     const d = this.manageDevice();
     const command = this.termCommand.trim();
     if (!d || !command || this.termBusy()) return;
     this.termCommand = '';
+    this.termHistory.push(command);
+    this.termHistoryIdx = -1;
+    this.appendTerminal(`${this.terminalPrompt()} ${command}\n`);
     if (isForbiddenTerminalCommand(command)) {
-      this.appendTerminal(`$ ${command}\n${this.i18n.t('دستورات پرریسک مسدود هستند و اجرا نمی‌شوند.', 'High-risk commands are blocked and will not run.')}\n`);
+      this.appendTerminal(`${this.i18n.t('دستور reload مجاز نیست.', 'The reload command is not allowed.')}\n`);
+      this.focusTerminal();
       return;
     }
     this.termBusy.set(true);
-    this.appendTerminal(`$ ${command}\n`);
     this.api.post<TerminalResult>(`devices/${d.id}/terminal/`, { command }).subscribe({
       next: (res) => {
         this.termBusy.set(false);
-        if (res.blocked) {
-          this.appendTerminal(`${this.i18n.t('دستورات پرریسک مسدود هستند و اجرا نمی‌شوند.', 'High-risk commands are blocked and will not run.')}\n`);
-        }
         if (res.output) this.appendTerminal(res.output.endsWith('\n') ? res.output : `${res.output}\n`);
         if (res.error) this.appendTerminal(res.error.endsWith('\n') ? res.error : `${res.error}\n`);
+        this.focusTerminal();
       },
       error: (err: ApiError) => {
         this.termBusy.set(false);
         this.appendTerminal(`${err.detail}\n`);
+        this.focusTerminal();
       },
     });
   }

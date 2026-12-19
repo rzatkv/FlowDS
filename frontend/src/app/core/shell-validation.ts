@@ -55,21 +55,15 @@ export function validateShellBody(body: string): { ok: boolean; errors: ShellLin
   return { ok: errors.length === 0 && !tooShort, errors, tooShort };
 }
 
-/** Single terminal command check (device terminal tab). */
+/** Device terminal: everything allowed except reload (and its forms). */
 export function isForbiddenTerminalCommand(command: string): boolean {
   const text = command.trim().toLowerCase();
   if (!text) return false;
-  if (/[^\x20-\x7E\t]/.test(command)) return true;
-  const words = text.split(/\s+/);
-  if (words[0] === 'description') return false;
-  if (words[0] === 'enable') return true;
-  if (words[0] === 'logging' && words[1] !== 'event') return true;
-  if (words[0] === 'snmp' && words[1] !== 'trap') return true;
-  return FORBIDDEN_ANYWHERE.some((w) =>
-    w.includes(' ') ? text === w || text.startsWith(`${w} `)
-      : new RegExp(`(^|\\s)${w.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')}(\\s|$)`).test(text));
+  return text.split(/[;|&\n]+/).some((segment) => {
+    const first = segment.trim().split(/\s+/)[0] ?? '';
+    return first.length >= 3 && 'reload'.startsWith(first);
+  });
 }
-
 export function isEnglishName(name: string): boolean {
   return /^[A-Za-z][A-Za-z0-9 _.-]*$/.test(name.trim());
 }

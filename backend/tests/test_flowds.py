@@ -53,6 +53,22 @@ class FlowDSTests(TestCase):
         r = self.client.get("/api/v1/auth/me/")
         self.assertEqual(r.data["username"], "admin")
 
+    def test_avatar_upload_and_read(self):
+        import tempfile
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        png = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c6360000000020001e221bc330000000049454e44ae426082")
+        with tempfile.TemporaryDirectory() as media:
+            with override_settings(MEDIA_ROOT=media):
+                r = self.client.patch("/api/v1/auth/me/",
+                                      {"avatar": SimpleUploadedFile("a.png", png, "image/png")},
+                                      format="multipart")
+                self.assertEqual(r.status_code, 200, r.data)
+                self.assertTrue(r.data["avatar_url"].startswith("/uploads/avatars/"))
+                import os
+                saved = os.path.join(media, r.data["avatar_url"].removeprefix("/uploads/"))
+                with open(saved, "rb") as fh:
+                    self.assertEqual(fh.read(), png)
+
     def test_login_2fa_flow(self):
         profile, _ = StaffProfile.objects.get_or_create(user=self.admin)
         secret = pyotp.random_base32()
@@ -400,11 +416,11 @@ class FlowDSTests(TestCase):
         r = self.client.get("/api/v1/reports/api-docs/?format=pdf&lang=fa")
         self.assertEqual(r.status_code, 200)
 
-    # traffic units: GB working unit, MB display under 1 GB
+    # traffic units: decimal B/KB/MB/GB/TB, 1000 GB = 1 TB
     @patch("core.common.sshutil.run_commands")
     def test_service_monthly_traffic_gb_input_and_display(self, mock_run):
         mock_run.return_value = (True, "login\nexit\n", "")
-        gb = 1024 ** 3
+        gb = 1000 ** 3
         r = self.client.post("/api/v1/services/", {
             "service_code": "SG", "server_name": "srv-g", "ip_addresses": "192.168.1.1/24",
             "interface_type": "vlan", "interface_name": "10", "bandwidth_mbps": 100,
@@ -414,33 +430,33 @@ class FlowDSTests(TestCase):
         self.assertEqual(r.data["monthly_traffic_bytes"], int(1.5 * gb))
         self.assertEqual(r.data["monthly_traffic_gb"], 1.5)
         self.assertEqual(r.data["monthly_display"], {"value": 1.5, "unit": "GB"})
-        self.assertEqual(r.data["used_display"], {"value": 0.0, "unit": "MB"})
+        self.assertEqual(r.data["used_display"], {"value": 0, "unit": "B"})
         # under 1 GB usage -> MB; over -> GB
         service = Service.objects.get(service_code="SG")
-        service.used_bytes = 512 * 1024 ** 2
+        service.used_bytes = 500 * 1000 ** 2
         service.save(update_fields=["used_bytes"])
         r = self.client.get(f"/api/v1/services/{service.id}/")
         self.assertEqual(r.data["used_gb"], 0.5)
-        self.assertEqual(r.data["used_display"], {"value": 512.0, "unit": "MB"})
+        self.assertEqual(r.data["used_display"], {"value": 500.0, "unit": "MB"})
         self.assertEqual(r.data["remaining_display"], {"value": 1.0, "unit": "GB"})
         # fractional GB via PATCH, invalid GB rejected
         r = self.client.patch(f"/api/v1/services/{service.id}/",
                               {"monthly_traffic_gb": 0.25}, format="json")
-        self.assertEqual(r.data["monthly_display"], {"value": 256.0, "unit": "MB"})
+        self.assertEqual(r.data["monthly_display"], {"value": 250.0, "unit": "MB"})
         r = self.client.patch(f"/api/v1/services/{service.id}/",
                               {"monthly_traffic_gb": -1}, format="json")
         self.assertEqual(r.status_code, 400)
         self.assertIn("monthly_traffic_gb", r.data["fields"])
 
     def test_add_traffic_gb_staff_and_public(self):
-        gb = 1024 ** 3
+        gb = 1000 ** 3
         service = self.make_service()
         r = self.client.post(f"/api/v1/services/{service.id}/add-traffic/",
                              {"gb": 0.5}, format="json")
         self.assertEqual(r.status_code, 201)
         self.assertEqual(r.data["bytes"], gb // 2)
         self.assertEqual(r.data["gb"], 0.5)
-        self.assertEqual(r.data["display"], {"value": 512.0, "unit": "MB"})
+        self.assertEqual(r.data["display"], {"value": 500.0, "unit": "MB"})
         raw = self._api_key(["services.add_traffic"])
         r = APIClient().post(f"/api/public/v1/services/{service.service_code}/add-traffic/",
                              {"gb": 2}, format="json", HTTP_AUTHORIZATION=f"Bearer {raw}")
@@ -455,21 +471,21 @@ class FlowDSTests(TestCase):
         self.assertIn("gb", r.data["fields"])
 
     def test_stats_and_report_gb(self):
-        gb = 1024 ** 3
+        gb = 1000 ** 3
         self.make_service(monthly_traffic_bytes=2 * gb, used_bytes=gb // 2)
         r = self.client.get("/api/v1/stats/cards/")
         self.assertEqual(r.data["top_consumer"]["gb"], 0.5)
-        self.assertEqual(r.data["top_consumer"]["display"], {"value": 512.0, "unit": "MB"})
+        self.assertEqual(r.data["top_consumer"]["display"], {"value": 500.0, "unit": "MB"})
         r = self.client.get("/api/v1/stats/charts/?kind=total&range=7d")
         series = r.data["series"][0]
         self.assertIn("data_gb", series)
-        self.assertIn(series["unit"], ("GB", "MB"))
+        self.assertIn(series["unit"], ("B", "KB", "MB", "GB", "TB"))
         self.assertIn("display_data", series)
         r = self.client.get("/api/v1/reports/services/?format=txt&lang=en")
         text = r.content.decode("utf-8")
-        self.assertIn("GB/MB", text)
+        self.assertIn("B/KB/MB/GB/TB", text)
         self.assertIn("2 GB", text)
-        self.assertIn("512 MB", text)
+        self.assertIn("500 MB", text)
         r = self.client.get("/api/v1/reports/services/?format=txt&lang=fa")
         text = r.content.decode("utf-8")
         self.assertIn("گیگابایت", text)

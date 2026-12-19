@@ -61,28 +61,16 @@ def validate_shell(body):
 
 
 def terminal_blocked(command):
+    """Device terminal: everything is allowed except reload (and its forms
+    like `reload in 5`, `reload at ...`, Cisco abbreviations, chained)."""
     text = (command or "").strip()
     if not text:
         return True
-    if any(ord(c) > 127 for c in text):
-        return True
-    low = text.lower()
-    if any(p in low for p in FORBIDDEN_PHRASES):
-        return True
-    tokens = re.findall(r"[a-z][a-z0-9\-]*", low)
-    if tokens and tokens[0] == "description":
-        return False
-    if any(t in FORBIDDEN_TOKENS for t in tokens):
-        return True
-    if tokens and tokens[0] == "logging" and not (len(tokens) > 1 and tokens[1] == "event"):
-        return True
-    if tokens and tokens[0] == "snmp" and not (len(tokens) > 1 and tokens[1] == "trap"):
-        return True
-    # read-only show commands allowed in terminal
-    if tokens and tokens[0] in ("show", "ping", "traceroute", "exit", "end"):
-        return False
-    return not (tokens and tokens[0] in ALLOWED_FIRST)
-
+    for segment in re.split(r"[;|&\n]+", text.lower()):
+        tokens = re.findall(r"[a-z][a-z0-9\-]*", segment)
+        if tokens and len(tokens[0]) >= 3 and "reload".startswith(tokens[0]):
+            return True
+    return False
 
 def render_shell(body, service=None, device=None):
     if service is not None:

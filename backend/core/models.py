@@ -60,6 +60,16 @@ class SystemSettings(models.Model):
     session_hours = models.PositiveSmallIntegerField(default=168)
     panel_name_fa = models.CharField(max_length=255, default="FlowDS")
     panel_name_en = models.CharField(max_length=255, default="FlowDS")
+    # Device terminal: global switch; empty device list = all devices,
+    # non-empty = terminal only on those device ids.
+    terminal_enabled = models.BooleanField(default=True)
+    terminal_device_ids = models.JSONField(default=list, blank=True)
+
+    def terminal_allowed(self, device):
+        if not self.terminal_enabled:
+            return False
+        ids = self.terminal_device_ids or []
+        return not ids or device.id in ids
 
     @classmethod
     def load(cls):

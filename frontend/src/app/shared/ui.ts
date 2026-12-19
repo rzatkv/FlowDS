@@ -81,13 +81,15 @@ export type ChartKind = 'line' | 'bar' | 'area';
 
 export function formatTrafficBytes(value: number): string {
   const fa = document.documentElement.lang === 'fa';
-  const gb = value / 1024 ** 3;
+  const names = fa ? ['بایت', 'کیلوبایت', 'مگابایت', 'گیگابایت', 'ترابایت'] : ['B', 'KB', 'MB', 'GB', 'TB'];
   const num = (v: number) => {
     const text = String(Math.round(v * 100) / 100);
     return fa ? text.replace(/[0-9]/g, (c) => '۰۱۲۳۴۵۶۷۸۹'[Number(c)]) : text;
   };
-  if (Math.abs(gb) >= 1 || value === 0) return `${num(gb)} ${fa ? 'گیگابایت' : 'GB'}`;
-  return `${num(value / 1024 ** 2)} ${fa ? 'مگابایت' : 'MB'}`;
+  let idx = 0;
+  let amount = value;
+  while (Math.abs(amount) >= 1000 && idx < 4) { amount /= 1000; idx++; }
+  return `${num(amount)} ${names[idx]}`;
 }
 
 export function buildChartOption(

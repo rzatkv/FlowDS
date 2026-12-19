@@ -50,7 +50,7 @@ interface ChartData {
 
 
 const PAGE_SIZE = 20;
-const UNIT_BYTES = { GB: 1024 ** 3 };
+const UNIT_BYTES = { GB: 1000 ** 3 };
 const INTERFACE_NAME_RE = /^[0-9]+([/.][0-9]+)*$/;
 const ENGLISH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 

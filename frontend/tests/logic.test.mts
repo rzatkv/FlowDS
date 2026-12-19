@@ -16,7 +16,9 @@ assert.equal(validateShellBody('interface Port-channel2.1351\nip address %ipaddr
 assert.equal(validateShellBody('description only-one-line').tooShort, true);
 assert.equal(validateShellBody('interface x\nتوضیحات').ok, false);
 assert.equal(isForbiddenTerminalCommand('reload'), true);
-assert.equal(isForbiddenTerminalCommand('ip route'), true);
+assert.equal(isForbiddenTerminalCommand('ip route'), false);
+assert.equal(isForbiddenTerminalCommand('reload in 5'), true);
+assert.equal(isForbiddenTerminalCommand('configure terminal'), false);
 assert.equal(isForbiddenTerminalCommand('show version'), false);
 assert.equal(isEnglishName('initial-shell'), true);
 assert.equal(isEnglishName('شل'), false);
