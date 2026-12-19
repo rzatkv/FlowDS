@@ -24,8 +24,10 @@ def _request(monitor, method, path, payload=None, api_key=None, timeout=20):
     data = json.dumps(payload).encode() if payload is not None else None
     req = urllib.request.Request(url, data=data, method=method)
     key = api_key if api_key is not None else decrypt(monitor.api_key_enc)
+    key = (key or "").strip()
     if key:
         req.add_header("Authorization", f"Bearer {key}")
+        req.add_header("X-API-Token", key)
     if data:
         req.add_header("Content-Type", "application/json")
     try:
@@ -43,20 +45,33 @@ def _request(monitor, method, path, payload=None, api_key=None, timeout=20):
         return 0, {"detail": str(exc)}, field
 
 
+def _server_detail(status, data):
+    """Real server error text + status, so the cause is visible in the UI."""
+    if isinstance(data, dict):
+        msg = data.get("detail") or data.get("error") or data.get("message") or ""
+        if not msg and data:
+            msg = json.dumps(data, ensure_ascii=False)
+    else:
+        msg = str(data or "")
+    msg = str(msg).strip()[:500]
+    return f"{msg} (HTTP {status})" if msg else f"HTTP {status}"
+
+
 def test_monitor(monitor, api_key=None):
     """Returns (ok, fields_dict, detail). Field names the bad input."""
     if not monitor.nfsen_ip and not monitor.nfsen_domain:
         return False, {"nfsen_ip": ["آی پی یا دامنه سرور NfSen لازم است"]}, "آی پی یا دامنه سرور NfSen لازم است"
     status, data, field = _request(monitor, "GET", "/health", api_key=api_key)
     if status != 200:
-        msg = data.get("detail") or f"health check failed ({status})"
-        return False, {field: [str(msg)]}, str(msg)
+        msg = _server_detail(status, data)
+        return False, {field: [msg]}, msg
     status, data, field = _request(monitor, "GET", "/api/v1/interfaces", api_key=api_key)
     if status in (401, 403):
-        return False, {"api_key": ["کلید وب سرویس NfSen اشتباه است"]}, "کلید وب سرویس NfSen اشتباه است"
+        msg = f"کلید وب سرویس NfSen پذیرفته نشد: {_server_detail(status, data)}"
+        return False, {"api_key": [msg]}, msg
     if status != 200:
-        msg = data.get("detail") or f"interfaces failed ({status})"
-        return False, {field: [str(msg)]}, str(msg)
+        msg = _server_detail(status, data)
+        return False, {field: [msg]}, msg
     interfaces = data.get("interfaces") or data.get("results") or []
     names = []
     for item in interfaces:
@@ -76,5 +91,5 @@ def collect_batch(monitor, interfaces, date_from, date_to):
     payload = {"interfaces": interfaces, "from": date_from, "to": date_to}
     status, data, _ = _request(monitor, "POST", "/api/v1/traffic/batch", payload=payload, timeout=300)
     if status != 200:
-        raise RuntimeError(data.get("detail") or f"collect failed ({status})")
+        raise RuntimeError(_server_detail(status, data))
     return data.get("results") or []
