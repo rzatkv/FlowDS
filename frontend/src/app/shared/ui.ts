@@ -154,7 +154,7 @@ export function buildChartOption(
         textStyle: { color: dark ? '#A6AAC2' : '#666B85' },
       },
     ],
-    grid: { left: 8, right: 28, top: 42, bottom: 40, containLabel: true },
+    grid: { left: 8, right: 64, top: 42, bottom: 40, containLabel: true },
     xAxis: {
       type: 'category', data: labels,
       // Keep the first/last point (often today's spike) off the grid edge.

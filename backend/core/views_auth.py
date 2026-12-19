@@ -349,6 +349,20 @@ class MeView(APIView):
                         .exclude(pk=profile.pk).exists():
                     return error_response(request, "validation_error", 400, field=field)
                 setattr(profile, field, value)
+        if "theme" in request.data:
+            theme = request.data.get("theme")
+            if isinstance(theme, dict):
+                mode = theme.get("mode")
+                preset = str(theme.get("preset") or "")[:64]
+                try:
+                    updated_at = int(theme.get("updated_at") or 0)
+                except (TypeError, ValueError):
+                    updated_at = 0
+                if mode in ("light", "dark", "auto"):
+                    current = profile.theme if isinstance(profile.theme, dict) else {}
+                    # Newest explicit choice wins; stale writes never flip it.
+                    if updated_at >= int(current.get("updated_at") or 0):
+                        profile.theme = {"mode": mode, "preset": preset, "updated_at": updated_at}
         if "email" in request.data:
             email = str(request.data["email"] or "").strip()
             if email:

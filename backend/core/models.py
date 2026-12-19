@@ -30,6 +30,7 @@ class StaffProfile(models.Model):
     totp_enabled = models.BooleanField(default=False)
     roles = models.ManyToManyField(StaffRole, blank=True, related_name="staff")
     dashboard_layout = models.JSONField(default=list, blank=True)
+    theme = models.JSONField(default=dict, blank=True)
     avatar = models.FileField(upload_to="avatars/", blank=True)
 
     def permission_codes(self):

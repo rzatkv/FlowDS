@@ -127,11 +127,12 @@ class UserSerializer(serializers.ModelSerializer):
     totp_enabled = serializers.SerializerMethodField()
     avatar_url = serializers.SerializerMethodField()
     full_name = serializers.SerializerMethodField()
+    theme = serializers.SerializerMethodField()
 
     class Meta:
         model = User
         fields = ["id", "username", "email", "first_name", "last_name", "is_active", "is_superuser",
-                  "phone", "roles", "permissions", "totp_enabled", "avatar_url", "full_name"]
+                  "phone", "roles", "permissions", "totp_enabled", "avatar_url", "full_name", "theme"]
 
     def _profile(self, obj):
         return getattr(obj, "profile", None)
@@ -160,6 +161,10 @@ class UserSerializer(serializers.ModelSerializer):
 
     def get_full_name(self, obj):
         return full_name_of(obj)
+
+    def get_theme(self, obj):
+        p = self._profile(obj)
+        return p.theme if p and isinstance(p.theme, dict) else {}
 
 
 class StaffSerializer(serializers.ModelSerializer):

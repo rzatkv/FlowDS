@@ -27,7 +27,9 @@ const WIDGET_DEFS: { id: string; icon: string; fa: string; en: string; link?: st
   { id: 'alerts', icon: 'alerts', fa: 'اعلان‌های ترافیک', en: 'Traffic Alerts', link: '/alerts' },
 ];
 const DEFAULT_LAYOUT: WidgetLayout[] = WIDGET_DEFS.map((d, i) => ({
-  id: d.id, x: (i % 2) * 6, y: Math.floor(i / 2) * 2, w: 6, h: 2, visible: true,
+  id: d.id, x: (i % 2) * 6,
+  y: i < 2 ? 0 : 2 + Math.floor((i - 2) / 2),
+  w: 6, h: i < 2 ? 2 : 1, visible: true,
 }));
 
 @Component({
@@ -136,12 +138,16 @@ const DEFAULT_LAYOUT: WidgetLayout[] = WIDGET_DEFS.map((d, i) => ({
     }
   </div>`,
   styles: [`
-    .widget-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:16px;align-items:start}
-    .widget{position:relative;min-width:0;overflow:hidden;transition:box-shadow .2s,transform .2s}
+    .widget-grid{position:relative;width:100%;min-width:0}
+    .widget{display:flex;flex-direction:column;min-width:0;overflow:hidden;transition:box-shadow .2s,transform .2s}
+    :host ::ng-deep .widget-grid>.grid-stack-item{min-width:0}
+    :host ::ng-deep .widget-grid>.grid-stack-item>.grid-stack-item-content{inset:8px}
+    .widget app-chart{display:block;flex:1;min-height:0;min-width:0}
     .widget:hover{box-shadow:var(--shadow)}
-    :host ::ng-deep .widget .chart-box{height:252px}
-    .widget-head{display:flex;align-items:center;gap:10px;margin-bottom:12px}
-    .widget-head h3{margin:0;font-size:15.5px;font-weight:900;flex:1;min-width:0}
+    :host ::ng-deep .widget .chart-wrap{height:100%;min-height:220px}
+    :host ::ng-deep .widget .chart-box{height:100%;min-height:220px;width:100%}
+    .widget-head{display:flex;align-items:center;gap:8px;margin-bottom:12px;min-width:0;flex:none}
+    .widget-head h3{margin:0;font-size:15.5px;font-weight:900;flex:1;min-width:0;line-height:1.5;overflow-wrap:anywhere}
     .widget-icon{width:40px;height:40px;border-radius:13px;display:grid;place-items:center;background:var(--accent-gradient);color:#fff;flex:none}
     .spacer{flex:1}
     .drag-handle{cursor:grab;touch-action:none}
@@ -244,7 +250,7 @@ export class DashboardPage implements OnInit, OnDestroy {
     if (!this.layoutLoaded) {
       this.layoutLoaded = true;
       this.api.get<{ widgets: WidgetLayout[] }>('dashboard/layout/', {}, false).subscribe({
-        next: (r) => { if (r.widgets?.length) this.layout.set(this.mergeLayout(r.widgets)); },
+        next: (r) => { if (r.widgets?.length) { this.layout.set(this.mergeLayout(r.widgets)); setTimeout(() => this.initGrid(true), 0); } },
         error: () => undefined,
       });
     }
@@ -358,6 +364,21 @@ export class DashboardPage implements OnInit, OnDestroy {
   }
 
   private mergeLayout(saved: WidgetLayout[]): WidgetLayout[] {
-    return DEFAULT_LAYOUT.map((d) => ({ ...d, ...(saved.find((s) => s.id === d.id) ?? {}) }));
+    // Repair layouts persisted by the broken grid (1-column-wide widgets,
+    // out-of-range positions): fall back to the healthy default geometry
+    // while keeping the user's visibility choices.
+    return DEFAULT_LAYOUT.map((d) => {
+      const s = saved.find((x) => x.id === d.id);
+      if (!s) return { ...d };
+      const w = Number(s.w); const h = Number(s.h);
+      const x = Number(s.x); const y = Number(s.y);
+      const sane = Number.isFinite(w) && w >= 3 && w <= 12
+        && Number.isFinite(h) && h >= 1 && h <= 6
+        && Number.isFinite(x) && x >= 0 && x + w <= 12
+        && Number.isFinite(y) && y >= 0 && y <= 40;
+      return sane
+        ? { id: d.id, x, y, w, h, visible: s.visible !== false }
+        : { ...d, visible: s.visible !== false };
+    });
   }
 }
