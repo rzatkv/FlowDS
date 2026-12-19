@@ -70,8 +70,28 @@ export class App implements OnInit, OnDestroy {
     this.installPrompt.set(e as BeforeInstallPromptEvent);
   };
 
+  private tableObserver: MutationObserver | null = null;
+
+  private annotateTables(): void {
+    // Mobile tables render as labelled cards; copy each header text onto
+    // its cells so no column is cut off or unlabelled on phones.
+    document.querySelectorAll<HTMLTableElement>('table.tbl').forEach((table) => {
+      const heads = Array.from(table.querySelectorAll('thead th'))
+        .map((th) => (th.textContent || '').trim());
+      if (!heads.length) return;
+      table.querySelectorAll('tbody tr').forEach((row) => {
+        Array.from(row.children).forEach((cell, i) => {
+          if (heads[i]) cell.setAttribute('data-label', heads[i]);
+        });
+      });
+    });
+  }
+
   ngOnInit(): void {
     window.addEventListener('beforeinstallprompt', this.onBeforeInstallPrompt);
+    this.annotateTables();
+    this.tableObserver = new MutationObserver(() => this.annotateTables());
+    this.tableObserver.observe(document.body, { childList: true, subtree: true });
     if (!this.swUpdate.isEnabled) return;
     // A repaired panel must reach installed PWAs: without this the service
     // worker kept serving the old build until every tab was closed.
@@ -108,6 +128,7 @@ export class App implements OnInit, OnDestroy {
   ngOnDestroy(): void {
     window.removeEventListener('beforeinstallprompt', this.onBeforeInstallPrompt);
     if (this.updateTimer) clearInterval(this.updateTimer);
+    this.tableObserver?.disconnect();
   }
 
   async install(): Promise<void> {

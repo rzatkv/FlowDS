@@ -438,3 +438,29 @@ html{-webkit-text-size-adjust:100%}
 .mat-mdc-snack-bar-container.flowds-toast .mdc-snackbar__surface{
   background:var(--glass);color:var(--text);border-radius:16px;box-shadow:none}
 .mat-mdc-snack-bar-container.flowds-toast .mdc-snackbar__label{color:var(--text)}
+
+/* ---------- Mobile tables: labelled cards, nothing cut off ---------- */
+@media (max-width:700px){
+  .table-wrap{overflow-x:visible;border:none;background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:none}
+  table.tbl{min-width:0;width:100%;display:block}
+  table.tbl thead{display:none}
+  table.tbl tbody{display:block}
+  table.tbl tbody tr{display:block;border:1px solid var(--border);border-radius:18px;background:var(--glass);
+    padding:8px 14px;margin-bottom:12px;box-shadow:var(--shadow)}
+  table.tbl tbody tr:last-child{margin-bottom:0}
+  table.tbl td{direction:inherit;display:grid;grid-template-columns:minmax(118px,44%) minmax(0,1fr);align-items:center;gap:14px;
+    padding:9px 0 !important;border-bottom:1px solid var(--border);text-align:end !important;
+    min-width:0 !important;white-space:normal !important}
+  table.tbl td:last-child{border-bottom:none}
+  table.tbl td::before{content:attr(data-label);font-family:"Vazirmatn Variable",Vazirmatn,system-ui,sans-serif;letter-spacing:normal;color:var(--muted);font-size:12.5px;font-weight:800;
+    text-align:start;word-break:normal;overflow-wrap:normal;unicode-bidi:plaintext}
+  table.tbl td>*{min-width:0;justify-self:end;max-width:100%;overflow-wrap:anywhere}
+  table.tbl td:empty{display:none}
+  table.tbl td[colspan]{justify-content:center;text-align:center !important}
+  table.tbl td[colspan]::before{content:none}
+  table.tbl td:has(.ops),table.tbl td:has(.usage-bar){grid-template-columns:minmax(0,1fr)}
+  table.tbl td:has(.ops)>*,table.tbl td:has(.usage-bar)>*{justify-self:stretch;width:100%}
+  table.tbl .ops{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:100%}
+  table.tbl .ops .btn{width:100%;min-width:0;height:auto;min-height:42px;border-radius:14px;justify-content:center;white-space:normal;text-align:center;padding-inline:8px}
+  table.tbl .usage-bar{min-width:110px}
+}
