@@ -36,6 +36,7 @@ interface CalendarEvent {
         </button>
       </div>
 
+      <div class="ev-layout">
       <section class="card ev-cal">
         <div class="ev-head">
           <button class="icon-btn" (click)="shiftMonth(-1)"
@@ -64,16 +65,43 @@ interface CalendarEvent {
             @if (cell === 0) {
               <span class="ev-empty"></span>
             } @else {
-              <div class="ev-day" [class.today]="isToday(cell)" [class.holiday]="dayHoliday(cell)">
+              <button type="button" class="ev-day" [class.today]="isToday(cell)"
+                      [class.holiday]="dayHoliday(cell)" [class.friday]="isFriday(cell)"
+                      [class.selected]="selectedDay() === cell" (click)="selectedDay.set(cell)">
                 <b>{{ i18n.num(cell) }}</b>
                 @for (title of dayTitles(cell); track title) {
                   <span class="ev-tag">{{ title }}</span>
                 }
-              </div>
+                @if (dayTitles(cell).length) { <span class="ev-dot"></span> }
+              </button>
             }
           }
         </div>
       </section>
+
+      <aside class="ev-side">
+        <section class="card ev-panel">
+          <h3>{{ i18n.t('مناسبت‌های روز', 'Day occasions') }}</h3>
+          <p class="ev-sel-date">{{ selectedLabel() }}</p>
+          @if (selectedTitles().length) {
+            @for (t of selectedTitles(); track t) { <span class="ev-occ">{{ t }}</span> }
+          } @else {
+            <p class="muted">{{ i18n.t('مناسبتی در این روز نیست.', 'No occasion on this day.') }}</p>
+          }
+        </section>
+        <section class="card ev-panel">
+          <h3>{{ i18n.t('مبدل تاریخ', 'Date converter') }}</h3>
+          <label class="ev-conv-label">{{ i18n.t('شمسی', 'Jalali') }}</label>
+          <div class="ev-conv">
+            <input class="input" type="number" [(ngModel)]="convJy" (ngModelChange)="convFromJalali()" aria-label="Jalali year">
+            <input class="input" type="number" min="1" max="12" [(ngModel)]="convJm" (ngModelChange)="convFromJalali()" aria-label="Jalali month">
+            <input class="input" type="number" min="1" max="31" [(ngModel)]="convJd" (ngModelChange)="convFromJalali()" aria-label="Jalali day">
+          </div>
+          <label class="ev-conv-label">{{ i18n.t('میلادی', 'Gregorian') }}</label>
+          <input class="input" type="date" [(ngModel)]="convIso" (ngModelChange)="convFromGregorian()">
+        </section>
+      </aside>
+      </div>
 
       <div class="toolbar">
         <input class="input" style="flex:1 1 220px" [(ngModel)]="search"
@@ -205,21 +233,37 @@ interface CalendarEvent {
     }
   `,
   styles: [`
-    .ev-cal{margin-bottom:18px}
+    .ev-layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(260px,1fr);gap:16px;margin-bottom:18px;align-items:start}
+    .ev-side{display:grid;gap:16px;min-width:0}
+    .ev-panel h3{margin:0 0 10px;font-size:16px}
+    .ev-sel-date{font-weight:800;color:var(--accent);margin:0 0 10px}
+    .ev-occ{display:block;background:var(--accent-soft);border-radius:10px;padding:7px 10px;margin-bottom:7px;font-size:13px}
+    .ev-conv{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:8px;margin-bottom:12px}
+    .ev-conv-label{display:block;font-size:12px;color:var(--muted);font-weight:700;margin-bottom:6px}
     .ev-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
-    .ev-sel{flex:0 1 170px}
+    .ev-sel{flex:0 1 150px}
     .ev-next{transform:scaleX(-1)}
     :host-context([dir="rtl"]) .ev-next{transform:none}
     :host-context([dir="rtl"]) .ev-head .icon-btn:first-child{transform:scaleX(-1)}
-    .ev-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:6px}
+    .ev-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
     .ev-week span{text-align:center;font-size:12px;color:var(--muted);font-weight:700;padding:4px 0}
-    .ev-day{min-height:74px;border:1px solid var(--border);border-radius:14px;padding:7px;
-      background:var(--surface);display:flex;flex-direction:column;gap:3px;overflow:hidden}
-    .ev-day.today{outline:2px solid var(--accent);outline-offset:-2px}
-    .ev-day.holiday b{color:#E5484D}
+    .ev-week span:last-child{color:#E5484D}
+    .ev-day{min-height:78px;border:1px solid var(--border);border-radius:14px;padding:7px;cursor:pointer;
+      background:var(--surface);color:var(--text);font:inherit;text-align:start;
+      display:flex;flex-direction:column;gap:3px;overflow:hidden;min-width:0}
+    .ev-day:hover{border-color:var(--accent)}
+    .ev-day.selected{outline:2px solid var(--accent);outline-offset:-2px}
+    .ev-day.today{background:linear-gradient(135deg,var(--accent),var(--accent-2,var(--accent)));color:#fff;border-color:transparent}
+    .ev-day.today .ev-tag{background:rgba(255,255,255,.25);color:#fff}
+    .ev-day.holiday b,.ev-day.friday b{color:#E5484D}
+    .ev-day.today b{color:#fff}
     .ev-tag{font-size:10.5px;line-height:1.5;background:var(--accent-soft);color:var(--text);
-      border-radius:7px;padding:1px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    @media (max-width:700px){.ev-day{min-height:52px;padding:5px}.ev-tag{display:none}}
+      border-radius:7px;padding:1px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+    .ev-dot{display:none;width:6px;height:6px;border-radius:50%;background:var(--accent);margin-top:auto}
+    .ev-day.today .ev-dot{background:#fff}
+    @media (max-width:1000px){.ev-layout{grid-template-columns:minmax(0,1fr)}}
+    @media (max-width:700px){.ev-day{min-height:50px;padding:5px;align-items:center;text-align:center}
+      .ev-tag{display:none}.ev-dot{display:block}.ev-sel{flex:1 1 110px}}
   `],
 })
 export class EventsPage {
@@ -246,6 +290,9 @@ export class EventsPage {
   private today = todayJalali();
   viewYear = signal(this.today.jy);
   viewMonth = signal(this.today.jm);
+  selectedDay = signal(this.today.jd);
+  convJy = this.today.jy; convJm = this.today.jm; convJd = this.today.jd;
+  convIso = jalaliToIso(this.today.jy, this.today.jm, this.today.jd);
   private searchTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() { this.load(1); }
@@ -265,15 +312,40 @@ export class EventsPage {
     if (m < 1) { m = 12; y--; }
     if (m > 12) { m = 1; y++; }
     this.viewMonth.set(m); this.viewYear.set(y);
+    this.selectedDay.set(Math.min(this.selectedDay(), jalaliMonthLength(y, m)));
   }
-  goToday(): void { this.viewYear.set(this.today.jy); this.viewMonth.set(this.today.jm); }
+  goToday(): void {
+    this.viewYear.set(this.today.jy); this.viewMonth.set(this.today.jm);
+    this.selectedDay.set(this.today.jd);
+  }
+  isFriday(day: number): boolean {
+    const g = toGregorian(this.viewYear(), this.viewMonth(), day);
+    return new Date(g.gy, g.gm - 1, g.gd).getDay() === 5;
+  }
+  selectedLabel(): string {
+    const m = this.months()[this.viewMonth() - 1];
+    return `${this.i18n.num(this.selectedDay())} ${m} ${this.i18n.num(this.viewYear())}`;
+  }
+  selectedTitles(): string[] { return this.dayTitles(this.selectedDay()); }
+  convFromJalali(): void {
+    const y = Number(this.convJy), m = Number(this.convJm), d = Number(this.convJd);
+    if (y > 0 && m >= 1 && m <= 12 && d >= 1 && d <= jalaliMonthLength(y, m)) {
+      this.convIso = jalaliToIso(y, m, d);
+    }
+  }
+  convFromGregorian(): void {
+    const j = isoToJalali(this.convIso);
+    if (j) { this.convJy = j.jy; this.convJm = j.jm; this.convJd = j.jd; }
+  }
 
   cells(): number[] {
     const y = this.viewYear(); const m = this.viewMonth();
     const g = toGregorian(y, m, 1);
     const first = (new Date(g.gy, g.gm - 1, g.gd).getDay() + 1) % 7;
     const length = jalaliMonthLength(y, m);
-    return [...Array(first).fill(0), ...Array.from({ length }, (_, i) => i + 1)];
+    const cells = [...Array(first).fill(0), ...Array.from({ length }, (_, i) => i + 1)];
+    while (cells.length % 7) cells.push(0);
+    return cells;
   }
   isToday(day: number): boolean {
     return this.viewYear() === this.today.jy && this.viewMonth() === this.today.jm && day === this.today.jd;
