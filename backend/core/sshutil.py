@@ -9,28 +9,67 @@ from .crypto import decrypt
 ERROR_PATTERNS = ("% Invalid", "% Incomplete", "% Ambiguous", "%Error", "Error:", "% Bad")
 
 
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def _clean(output):
+    return _ANSI.sub("", output or "").replace("\r", "")
+
+
+def parse_show_hostname(output):
+    """Hostname from ``show hostname`` output only: lines before the
+    command echo are leftovers of the previous command and must never
+    be mistaken for the name (that is how "Cisco" appeared)."""
+    lines = [ln.strip() for ln in _clean(output).splitlines()]
+    start = 0
+    for i, line in enumerate(lines):
+        if "show hostname" in line:
+            start = i + 1
+    for line in lines[start:]:
+        if not line:
+            continue
+        if line.startswith("%") or any(pat in line for pat in ERROR_PATTERNS):
+            return ""
+        if re.fullmatch(r"[A-Za-z0-9_.\-]+(\([^)]*\))?[#>]", line):
+            continue
+        m = re.search(r"[Hh]ostname[:\s]+([A-Za-z0-9_.\-]+)", line)
+        if m:
+            return m.group(1)
+        token = line.split()[0]
+        if token.lower() in ("cisco", "kernel", "system"):
+            continue
+        if re.fullmatch(r"[A-Za-z0-9_.\-]+", token):
+            return token
+        return ""
+    return ""
+
+
 def parse_show_version(output):
+    output = _clean(output)
     hostname = ""
     model = ""
     version = ""
-    # IOS / IOS XE
-    m = re.search(r"^(\S+)\s+uptime is", output, re.M)
-    if m and m.group(1).lower() not in ("kernel", "system"):
-        hostname = m.group(1)
-    m = re.search(r"[Hh]ostname[:\s]+(\S+)", output)
-    if m and not hostname:
-        hostname = m.group(1)
-    # NX-OS: "Device name: switch"
+    # NX-OS first: "Device name: switch" (its "Kernel uptime is" line must
+    # never be mistaken for the hostname).
     m = re.search(r"Device name:\s*(\S+)", output)
-    if m and not hostname:
+    if m:
         hostname = m.group(1)
+    if not hostname:
+        m = re.search(r"[Hh]ostname[:\s]+(\S+)", output)
+        if m:
+            hostname = m.group(1)
+    if not hostname:
+        # IOS / IOS XE: "IDC-7606 uptime is ..."
+        m = re.search(r"^(\S+)\s+uptime is", output, re.M)
+        if m and m.group(1).lower() not in ("kernel", "system"):
+            hostname = m.group(1)
     # Prompt fallback: "switch# show version"
     if not hostname:
-        m = re.search(r"^([A-Za-z0-9_.-]+)[#>]\s*show version", output, re.M)
+        m = re.search(r"^\s*([A-Za-z0-9_.-]+)[#>]\s*show version", output, re.M)
         if m:
             hostname = m.group(1)
     # NX-OS version: "NXOS: version 10.3(2)" / "system: version ..."
-    m = re.search(r"NXOS:\s*version\s+(\S+)", output, re.I)
+    m = re.search(r"(?:NXOS|system):\s*version\s+(\S+)", output, re.I) or re.search(r"NX-OS\s+version\s+(\S+)", output, re.I)
     if m:
         version = "NX-OS " + m.group(1)
     if not version:
@@ -82,6 +121,33 @@ def _read(channel, wait=1.2):
     return "".join(chunks)
 
 
+_PROMPT = re.compile(r"^[A-Za-z0-9_.\-]+(\([^)]*\))?[#>][ ]?$")
+
+
+def _read_until_prompt(channel, timeout=30):
+    """Read until the device prompt returns instead of a fixed sleep:
+    a slow ``show version`` (NX-OS especially) streams for seconds, and
+    cutting it off early loses the Device name / model lines at the end,
+    which is how the hostname ended up blank. Handles --More-- paging."""
+    deadline = time.monotonic() + timeout
+    chunks = []
+    paged = 0
+    while time.monotonic() < deadline:
+        if channel.recv_ready():
+            chunks.append(channel.recv(65535).decode(errors="replace"))
+            text = "".join(chunks)
+            if text.count("--More--") > paged:
+                paged = text.count("--More--")
+                channel.send(" ")
+                continue
+            lines = [ln.strip() for ln in _clean(text).splitlines() if ln.strip()]
+            if lines and _PROMPT.match(lines[-1]):
+                break
+        else:
+            time.sleep(0.1)
+    return "".join(chunks)
+
+
 def test_and_show_version(device):
     try:
         client = _connect(device)
@@ -89,29 +155,21 @@ def test_and_show_version(device):
         return {"ok": False, "output": "", "error": str(exc), "model": "", "hostname": "", "os_version": ""}
     try:
         channel = client.invoke_shell()
-        banner = _read(channel)
+        banner = _read_until_prompt(channel, timeout=10)
         channel.send("terminal length 0\n")
-        _read(channel, 0.8)
+        _read_until_prompt(channel, timeout=5)
         channel.send("show version\n")
-        output = banner + _read(channel, 3.0)
-        for _ in range(10):
-            if "--More--" in output:
-                channel.send(" ")
-                output += _read(channel, 1.5)
-                continue
-            break
+        output = banner + _read_until_prompt(channel, timeout=30)
         parsed = parse_show_version(output)
-        if not parsed["hostname"]:
-            channel.send("show hostname\n")
-            host_out = _read(channel, 1.5)
-            output += host_out
-            for line in host_out.splitlines():
-                line = line.strip()
-                if not line or "show hostname" in line or line.endswith(("#", ">")):
-                    continue
-                m = re.search(r"[Hh]ostname[:\s]+(\S+)", line)
-                parsed["hostname"] = m.group(1) if m else line.split()[0]
-                break
+        # Always ask the device itself: ``show hostname`` is the direct
+        # source (NX-OS prints the bare name); devices that reject it
+        # keep the hostname parsed from show version.
+        channel.send("show hostname\n")
+        host_out = _read_until_prompt(channel, timeout=10)
+        output += host_out
+        hostname = parse_show_hostname(host_out)
+        if hostname:
+            parsed["hostname"] = hostname
         channel.send("exit\n")
         return {"ok": True, "output": output, "error": "", **parsed}
     except Exception as exc:
