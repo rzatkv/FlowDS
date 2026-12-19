@@ -6,7 +6,7 @@ from rest_framework import permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .common import log, run_shell_execution, restore_service
+from .common import log, run_shell_execution, restore_service, control_service
 from .messages import error_response
 from .models import ApiKey, Customer, Service, TrafficPurchase
 from .pagination import StandardPagination
@@ -177,3 +177,43 @@ class PublicPurchasesView(PublicView):
         if request.query_params.get("customer"):
             qs = qs.filter(customer__customer_code=request.query_params["customer"])
         return self.paginate(request, qs, TrafficPurchaseSerializer)
+
+
+class _PublicControlView(PublicView):
+    required_api_permission = "services.control"
+    action = "limit"
+
+    def post(self, request, service_code):
+        service = get_object_or_404(Service, service_code=service_code)
+        if self.action in ("limit", "block"):
+            execution = control_service(service, self.action)
+        else:
+            # manual restore only when traffic is available
+            if service.total_bytes and service.used_bytes >= service.total_bytes:
+                return error_response(request, "traffic_exhausted", 400)
+            ops = getattr(service.device, "operations", None)
+            shell = None
+            if ops:
+                shell = ops.unlimit_shell if self.action == "unlimit" else ops.unblock_shell
+            execution = run_shell_execution(service.device, shell, self.action, service=service)
+            service.status = "active"
+            service.save(update_fields=["status", "updated_at"])
+        log("api", request.api_key.name, f"{self.action} {service.server_name}", execution.status, request)
+        return Response({"service_code": service.service_code, "status": service.status,
+                         "execution_status": execution.status})
+
+
+class PublicLimitServiceView(_PublicControlView):
+    action = "limit"
+
+
+class PublicBlockServiceView(_PublicControlView):
+    action = "block"
+
+
+class PublicUnlimitServiceView(_PublicControlView):
+    action = "unlimit"
+
+
+class PublicUnblockServiceView(_PublicControlView):
+    action = "unblock"

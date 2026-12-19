@@ -124,6 +124,8 @@ def restore_service(service):
     """If limited/blocked, run that device's unlimit/unblock shell and reactivate."""
     if service.status not in ("limited", "blocked"):
         return None
+    if service.total_bytes and service.used_bytes >= service.total_bytes:
+        return None  # traffic exhausted and not renewed: never restore
     ops = getattr(service.device, "operations", None)
     shell = None
     operation = "unlimit" if service.status == "limited" else "unblock"
@@ -131,5 +133,17 @@ def restore_service(service):
         shell = ops.unlimit_shell if operation == "unlimit" else ops.unblock_shell
     execution = run_shell_execution(service.device, shell, operation, service=service)
     service.status = "active"
+    service.save(update_fields=["status", "updated_at"])
+    return execution
+
+
+def control_service(service, action):
+    """Manual limit/block: run that device's shell and set status."""
+    ops = getattr(service.device, "operations", None)
+    shell = None
+    if ops:
+        shell = ops.limit_shell if action == "limit" else ops.block_shell
+    execution = run_shell_execution(service.device, shell, action, service=service)
+    service.status = "limited" if action == "limit" else "blocked"
     service.save(update_fields=["status", "updated_at"])
     return execution

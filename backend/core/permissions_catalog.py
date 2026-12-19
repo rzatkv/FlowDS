@@ -1,5 +1,5 @@
 API_PERMISSIONS = ["customers.read", "customers.write", "services.read", "services.write",
-                   "services.add_traffic", "traffic.read", "charts.read", "purchases.read"]
+                   "services.add_traffic", "services.control", "traffic.read", "charts.read", "purchases.read"]
 
 def _crud(prefix, label):
     return [(f"{prefix}.view", f"{label} view"), (f"{prefix}.create", f"{label} create"),
@@ -12,7 +12,7 @@ STAFF_PERMISSION_GROUPS = {
     "shells": _crud("shells", "Shells"),
     "monitors": _crud("monitors", "Traffic monitors") + [("monitors.test", "Monitors test connection")],
     "customers": _crud("customers", "Customers"),
-    "services": _crud("services", "Services") + [("services.add_traffic", "Services add traffic")],
+    "services": _crud("services", "Services") + [("services.add_traffic", "Services add traffic"), ("services.control", "Services limit/block control")],
     "purchases": [("purchases.view", "Traffic purchases view")],
     "stats": [("stats.view", "Statistics view")],
     "alerts": _crud("alerts", "Traffic alerts"),
