@@ -13,18 +13,38 @@ def parse_show_version(output):
     hostname = ""
     model = ""
     version = ""
+    # IOS / IOS XE
     m = re.search(r"^(\S+)\s+uptime is", output, re.M)
     if m:
         hostname = m.group(1)
     m = re.search(r"[Hh]ostname[:\s]+(\S+)", output)
     if m and not hostname:
         hostname = m.group(1)
-    m = re.search(r"Version\s+([0-9][^\s,]*)", output)
+    # NX-OS: "Device name: switch"
+    m = re.search(r"Device name:\s*(\S+)", output)
+    if m and not hostname:
+        hostname = m.group(1)
+    # Prompt fallback: "switch# show version"
+    if not hostname:
+        m = re.search(r"^([A-Za-z0-9_.-]+)[#>]\s*show version", output, re.M)
+        if m:
+            hostname = m.group(1)
+    # NX-OS version: "NXOS: version 10.3(2)" / "system: version ..."
+    m = re.search(r"NXOS:\s*version\s+(\S+)", output, re.I)
     if m:
-        version = m.group(1)
-    m = re.search(r"[Mm]odel number[:\s]+(\S+)", output)
+        version = "NX-OS " + m.group(1)
+    if not version:
+        m = re.search(r"Version\s+([0-9][^\s,]*)", output)
+        if m:
+            version = m.group(1)
+    # NX-OS hardware: "cisco Nexus9000 C9300v Chassis"
+    m = re.search(r"cisco\s+(Nexus\S*(?:\s+\S+)?)\s+Chassis", output, re.I)
     if m:
         model = m.group(1)
+    if not model:
+        m = re.search(r"[Mm]odel number[:\s]+(\S+)", output)
+        if m:
+            model = m.group(1)
     if not model:
         m = re.search(r"cisco\s+(\S+)\s+\(", output, re.I)
         if m:
@@ -33,10 +53,14 @@ def parse_show_version(output):
         m = re.search(r"Cisco IOS Software,\s*(\S+)\s+Software", output)
         if m:
             model = m.group(1)
+    if not model and "Nexus 9000v" in output:
+        model = "Nexus 9000v"
     if not model:
         m = re.search(r"Cisco IOS XE Software.*?Version\s+\S+", output, re.S)
         if m:
             model = "Cisco IOS XE"
+    if not version and "NX-OS" in output:
+        version = "NX-OS"
     return {"hostname": hostname, "model": model, "os_version": version}
 
 
@@ -66,8 +90,16 @@ def test_and_show_version(device):
     try:
         channel = client.invoke_shell()
         banner = _read(channel)
+        channel.send("terminal length 0\n")
+        _read(channel, 0.8)
         channel.send("show version\n")
-        output = banner + _read(channel, 2.0)
+        output = banner + _read(channel, 3.0)
+        for _ in range(10):
+            if "--More--" in output:
+                channel.send(" ")
+                output += _read(channel, 1.5)
+                continue
+            break
         channel.send("exit\n")
         parsed = parse_show_version(output)
         return {"ok": True, "output": output, "error": "", **parsed}
