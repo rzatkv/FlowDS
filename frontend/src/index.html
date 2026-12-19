@@ -15,16 +15,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="FlowDS">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<script>
-(function(){try{
-var m=localStorage.getItem('flowds-theme-mode')||'auto';
-var dark=m==='dark'||(m==='auto'&&window.matchMedia('(prefers-color-scheme: dark)').matches);
-document.documentElement.dataset.mode=dark?'dark':'light';
-var lang=localStorage.getItem('flowds-lang')||'fa';
-document.documentElement.lang=lang;
-document.documentElement.dir=(lang==='fa'||lang==='ar')?'rtl':'ltr';
-}catch(e){}})();
-</script>
+<script src="theme-init.js"></script>
 </head>
 <body>
 <app-root></app-root>
