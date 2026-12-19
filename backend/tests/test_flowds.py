@@ -215,7 +215,13 @@ class FlowDSTests(TestCase):
 
     def test_shell_execution_enters_config_mode(self):
         # Fake Cisco: interface commands are invalid outside config mode.
-        sent, state = [], {"mode": "exec", "pending": "Router1#"}
+        # Login sends the NX-OS copyright banner first: it must not land
+        # in the execution log, and show version/hostname (connection
+        # test only) must never be sent by a shell run.
+        banner = ("Cisco NX-OS Software\r\n"
+                  "Copyright (c) 2002-2024, Cisco Systems, Inc. "
+                  "All rights reserved.\r\nRouter1#")
+        sent, state = [], {"mode": "exec", "pending": banner}
 
         class Channel:
             def send(self, data):
@@ -266,6 +272,10 @@ class FlowDSTests(TestCase):
         self.assertEqual(sent, ["configure terminal", "interface Port-channel2.1351",
                                 "description srv-1", "end",
                                 "copy running-config startup-config", "", "exit"])
+        self.assertNotIn("show version", sent)
+        self.assertNotIn("show hostname", sent)
+        self.assertNotIn("Copyright", log)
+        self.assertNotIn("Cisco NX-OS Software", log)
 
     def test_shell_stops_on_cannot_error_and_never_saves(self):
         # NX-OS QoS failure has no "%" and no "Error:": execution must stop

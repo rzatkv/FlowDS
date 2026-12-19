@@ -270,8 +270,12 @@ def run_commands(device, commands, config_mode=False):
         return False, f"login failed: {exc}\n", str(exc)
     try:
         channel = client.invoke_shell()
+        # Login banner (NX-OS copyright text) is read only to know the
+        # prompt/mode: it is NOT part of the shell, so it never goes into
+        # the execution log. ``show version`` / ``show hostname`` belong
+        # to the connection test only (test_and_show_version) and are
+        # never sent here — a shell run sends only its own commands.
         banner = _read(channel)
-        log_parts.append(banner)
         if config_mode:
             if banner.rstrip().endswith(">"):
                 # User exec: try enable. No enable secret is stored, so if the
