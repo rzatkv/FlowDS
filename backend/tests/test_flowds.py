@@ -1493,6 +1493,9 @@ class AuditFixTests(TestCase):
                        "SERVICE_PIDS",
                        "crash-looping"):
             self.assertIn(needle, installer)
+        # Microsoft NTP is the first/preferred source, before any pool.
+        self.assertLess(installer.index("time.windows.com"),
+                        installer.index("pool.ntp.org"))
 
 
 @override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
@@ -1550,6 +1553,8 @@ class TimezoneTests(TestCase):
         for needle in ('FLOWDS_TZ="Asia/Tehran"', "timedatectl set-timezone",
                        "timedatectl set-ntp true", "chronyc makestep",
                        "NTPSynchronized", "sync_server_clock\n",
+                       "server time.windows.com iburst prefer",
+                       "host_managed_clock", "https_clock_offset",
                        "FLOWDS_TIME_ZONE=${FLOWDS_TZ}", "TZ=${FLOWDS_TZ}",
                        "SET GLOBAL time_zone", "default-time-zone"):
             self.assertIn(needle, installer)

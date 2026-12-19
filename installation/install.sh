@@ -132,10 +132,82 @@ version_ge() { # version_ge <have> <want>
     [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" = "$2" ]
 }
 
-# Set the server zone to Asia/Tehran and make the clock NTP-synchronized.
+# True only when the kernel/chrony actually report synchronization.
+clock_is_ntp_synced() {
+    local synced=""
+    if have timedatectl; then
+        synced="$(timedatectl show -p NTPSynchronized --value 2>/dev/null || true)"
+        [ "${synced}" = "yes" ] && return 0
+    fi
+    if have chronyc; then
+        local tracking
+        tracking="$(chronyc tracking 2>/dev/null || true)"
+        # Leap Normal alone can linger; require a real reference/stratum too.
+        if printf '%s\n' "${tracking}" | grep -q '^Leap status *: Normal' \
+            && ! printf '%s\n' "${tracking}" | grep -q '^Stratum *: 0' \
+            && ! printf '%s\n' "${tracking}" | grep -q '^Reference ID *: 00000000'; then
+            return 0
+        fi
+    fi
+    return 1
+}
+
+# Echo a label when the clock is provably managed by the host/hypervisor
+# (container, VMware Tools time sync, or chrony locked to a host PHC).
+# Merely running in a VM is NOT proof, so it is never enough on its own.
+host_managed_clock() {
+    local virt="" container=""
+    if have systemd-detect-virt; then
+        container="$(systemd-detect-virt --container 2>/dev/null || true)"
+        virt="$(systemd-detect-virt 2>/dev/null || true)"
+    fi
+    if [ -n "${container}" ] && [ "${container}" != "none" ]; then
+        printf 'container host (%s)' "${container}"; return 0
+    fi
+    if [ -f /.dockerenv ] || [ -f /run/.containerenv ]; then
+        printf 'container host'; return 0
+    fi
+    if [ "${virt}" = "vmware" ] && have vmware-toolbox-cmd \
+        && vmware-toolbox-cmd timesync status 2>/dev/null | grep -qi '^Enabled'; then
+        printf 'VMware host time sync'; return 0
+    fi
+    if have chronyc && chronyc tracking 2>/dev/null | grep -qi '^Reference ID *:.*(PHC'; then
+        printf 'hypervisor PTP host clock'; return 0
+    fi
+    return 1
+}
+
+# Median (remote - local) offset in seconds from the Date headers of
+# several HTTPS endpoints (certificates verified, never -k). Echoes
+# nothing when fewer than two endpoints answer. This is only a fallback
+# proof/correction when UDP NTP is blocked; NTP stays the primary sync.
+https_clock_offset() {
+    have curl || return 1
+    local offsets="" url start end hdr remote mid off count
+    for url in https://www.microsoft.com/ https://www.cloudflare.com/ \
+               https://www.google.com/ https://github.com/; do
+        start="$(date +%s 2>/dev/null || echo 0)"
+        hdr="$(curl -fsSI --max-time 8 "${url}" 2>/dev/null \
+            | tr -d '\r' | grep -i '^date:' | head -n1 | cut -d' ' -f2- || true)"
+        end="$(date +%s 2>/dev/null || echo 0)"
+        [ -n "${hdr}" ] || continue
+        remote="$(date -u -d "${hdr}" +%s 2>/dev/null || true)"
+        [ -n "${remote}" ] || continue
+        mid=$(( (start + end) / 2 ))
+        off=$(( remote - mid ))
+        offsets="${offsets}${off}
+"
+    done
+    count="$(printf '%s' "${offsets}" | grep -c . || true)"
+    [ "${count}" -ge 2 ] || return 1
+    printf '%s' "${offsets}" | sort -n | sed -n "$(( (count + 1) / 2 ))p"
+}
+
+# Set the server zone to Asia/Tehran and make the clock synchronized.
 # Runs on install AND repair, before MySQL/services start, so everything
 # picks the zone up. Never fatal: the app and panel are pinned to Tehran
-# regardless, so a blocked NTP server only earns a loud warning.
+# regardless. No warning is shown when synchronization is proven by NTP,
+# by a host-managed clock, or by HTTPS Date verification/correction.
 sync_server_clock() {
     if [ ! -f "/usr/share/zoneinfo/${FLOWDS_TZ}" ]; then
         pkg_install tzdata || true
@@ -174,50 +246,90 @@ sync_server_clock() {
         done
     fi
     if [ -n "${ntp_svc}" ]; then
-        # Extra reachable sources (the distro pool alone can be slow or
-        # blocked): chrony reads *.sources from its sourcedir on both
-        # families (/etc/chrony.d on RHEL, /etc/chrony/sources.d on Debian).
+        # Microsoft's time.windows.com first (preferred): it is the most
+        # complete/reliable source and the one Windows itself uses.
+        # chrony reads *.sources from its sourcedir on both families
+        # (/etc/chrony.d on RHEL, /etc/chrony/sources.d on Debian).
+        local sources src_dir src_file changed=0
+        sources='server time.windows.com iburst prefer
+pool pool.ntp.org iburst
+server time.cloudflare.com iburst
+server time.google.com iburst
+'
         for src_dir in /etc/chrony.d /etc/chrony/sources.d; do
             if [ -d "${src_dir}" ]; then
-                printf 'pool pool.ntp.org iburst\nserver time.cloudflare.com iburst\nserver time.google.com iburst\n' \
-                    > "${src_dir}/flowds.sources" || true
+                src_file="${src_dir}/flowds.sources"
+                if [ ! -f "${src_file}" ] || [ "$(cat "${src_file}" 2>/dev/null)" != "$(printf '%s' "${sources}")" ]; then
+                    printf '%s' "${sources}" > "${src_file}" || true
+                    changed=1
+                fi
                 break
             fi
         done
         systemctl enable "${ntp_svc}" >/dev/null 2>&1 || true
-        # Restart (not just start) so a repair also picks up new sources.
-        systemctl restart "${ntp_svc}" >/dev/null 2>&1 || true
+        if systemctl is-active --quiet "${ntp_svc}" 2>/dev/null; then
+            # Never restart an already-synchronized daemon on repair: that
+            # threw away a good sync and then warned while it re-converged.
+            if [ "${changed}" -eq 1 ] && have chronyc; then
+                chronyc reload sources >/dev/null 2>&1 \
+                    || systemctl restart "${ntp_svc}" >/dev/null 2>&1 || true
+            fi
+        else
+            systemctl start "${ntp_svc}" >/dev/null 2>&1 || true
+        fi
         log "NTP synchronization service: ${ntp_svc}"
     else
         warn "No NTP synchronization service (chrony/systemd-timesyncd) could be installed."
     fi
+    if clock_is_ntp_synced; then
+        CLOCK_SYNCED=1
+        log "Clock is NTP-synchronized: $(date '+%Y-%m-%d %H:%M:%S %Z %z' 2>/dev/null || true)"
+        return 0
+    fi
     if have chronyc; then
         # Burst a few measurements, wait for chronyd to select a source,
         # then step the clock if it is off instead of slewing for hours.
-        # makestep before any source is selected does nothing, which is
-        # why a single immediate makestep left the clock unsynchronized.
+        chronyc online >/dev/null 2>&1 || true
         chronyc burst 4/4 >/dev/null 2>&1 || true
-        chronyc waitsync 20 0 0 2 >/dev/null 2>&1 || true
+        chronyc waitsync 15 0 0 2 >/dev/null 2>&1 || true
         chronyc makestep >/dev/null 2>&1 || true
     fi
-    local i synced=""
-    for i in $(seq 1 30); do
-        if have timedatectl; then
-            synced="$(timedatectl show -p NTPSynchronized --value 2>/dev/null || true)"
+    local i
+    for i in $(seq 1 20); do
+        if clock_is_ntp_synced; then
+            CLOCK_SYNCED=1
+            log "Clock is NTP-synchronized: $(date '+%Y-%m-%d %H:%M:%S %Z %z' 2>/dev/null || true)"
+            return 0
         fi
-        if [ "${synced}" != "yes" ] && have chronyc \
-            && chronyc tracking 2>/dev/null | grep -q '^Leap status *: Normal'; then
-            synced="yes"
-        fi
-        [ "${synced}" = "yes" ] && break
-        sleep 2
+        sleep 1
     done
-    if [ "${synced}" = "yes" ]; then
-        CLOCK_SYNCED=1
-        log "Clock is NTP-synchronized: $(date '+%Y-%m-%d %H:%M:%S %Z %z' 2>/dev/null || true)"
-    else
-        warn "Clock is not NTP-synchronized yet ($(date '+%Y-%m-%d %H:%M:%S %Z %z' 2>/dev/null || echo unknown)); check: timedatectl status / chronyc tracking. Installation continues."
+    # UDP NTP blocked (common on VPS networks): prove or correct the
+    # clock over HTTPS instead of warning about a clock that is right.
+    local offset="" abs_offset=0
+    offset="$(https_clock_offset || true)"
+    if [ -n "${offset}" ]; then
+        abs_offset="${offset#-}"
+        if [ "${abs_offset}" -gt 2 ]; then
+            # Step to the verified HTTPS time, then re-measure.
+            date -u -s "@$(( $(date +%s) + offset ))" >/dev/null 2>&1 || true
+            offset="$(https_clock_offset || true)"
+            [ -n "${offset}" ] && abs_offset="${offset#-}" || abs_offset=999
+        fi
+        if [ "${abs_offset}" -le 2 ]; then
+            CLOCK_SYNCED=2
+            log "Clock verified against HTTPS time (offset ${offset}s); NTP daemon stays enabled for ongoing sync."
+            return 0
+        fi
     fi
+    # Host-managed clock (container / VMware / hypervisor PTP): the guest
+    # cannot NTP-sync independently, so do not warn about it.
+    local host_label=""
+    if host_label="$(host_managed_clock)"; then
+        CLOCK_SYNCED=2
+        log "Clock is managed by the ${host_label}; no guest NTP warning."
+        return 0
+    fi
+    warn "Clock is not NTP-synchronized yet ($(date '+%Y-%m-%d %H:%M:%S %Z %z' 2>/dev/null || echo unknown)); check: timedatectl status / chronyc tracking. Installation continues."
 }
 
 step "Updating package lists"
@@ -844,7 +956,12 @@ if [ "${ADMIN_CREATED}" -eq 1 ]; then
     say "  Admin password   : ${ADMIN_PASSWORD}  (shown only once)"
     say "  Change the password from inside the panel after first login."
 fi
-say "  Time zone        : ${FLOWDS_TZ} (server, database and panel; NTP $([ "${CLOCK_SYNCED}" -eq 1 ] && echo synchronized || echo 'enabled, sync pending'))"
+case "${CLOCK_SYNCED}" in
+    1) CLOCK_STATE="NTP synchronized (time.windows.com preferred)" ;;
+    2) CLOCK_STATE="clock verified (host/HTTPS), NTP enabled" ;;
+    *) CLOCK_STATE="NTP enabled, sync pending" ;;
+esac
+say "  Time zone        : ${FLOWDS_TZ} (server, database and panel; ${CLOCK_STATE})"
 say "  Firewall         : open ports 80 and 443 (ufw allow 80,443/tcp or firewall-cmd --add-service=http --add-service=https --permanent)."
 say "  Update / repair  : sudo bash ${APP_DIR}/installation/install.sh --repair"
 [ "${REPAIR}" -eq 1 ] && say "  Repair mode: database, settings and uploads were kept."
