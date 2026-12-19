@@ -76,7 +76,10 @@ CELERY_RESULT_BACKEND = env("FLOWDS_CELERY_RESULT_BACKEND", REDIS_URL)
 CELERY_TASK_ALWAYS_EAGER = env_bool("FLOWDS_CELERY_EAGER", False)
 CELERY_TIMEZONE = "Asia/Tehran"
 CELERY_BEAT_SCHEDULE = {
-    "collect-due-monitors": {"task": "core.tasks.collect_due_monitors", "schedule": 60.0},
+    # Check every second (cheap query) so whatever interval the admin set
+    # (1, 3, 7, ... minutes) is dispatched at that exact minute; a 60s tick
+    # added up to a minute to every interval.
+    "collect-due-monitors": {"task": "core.tasks.collect_due_monitors", "schedule": 1.0},
     "evaluate-alerts": {"task": "core.tasks.evaluate_alerts", "schedule": 300.0},
     "monthly-reset-check": {"task": "core.tasks.monthly_reset", "schedule": 3600.0},
 }

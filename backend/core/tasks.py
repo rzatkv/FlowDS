@@ -4,8 +4,10 @@ from datetime import date, timedelta
 
 import jdatetime
 from celery import shared_task
+from django.core.cache import cache
 from django.core.mail import send_mail
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from . import nfsen
 from .common import log, restore_service, run_shell_execution
@@ -21,48 +23,65 @@ def jalali_month_start(today=None):
     return jdatetime.date(j.year, j.month, 1).togregorian()
 
 
-def collect_monitor(monitor):
-    services = list(Service.objects.filter(monitor=monitor).select_related("device", "customer"))
-    if not services:
-        monitor.last_collected_at = timezone.now()
+def collect_monitor(monitor, claimed_at=None):
+    """Collect one monitor.
+
+    The interval is anchored to the moment collection is dispatched/started
+    (``claimed_at``), never to when it finishes: anchoring to the finish time
+    made the real period = collect duration + interval (+ beat granularity),
+    so a 3-minute interval collected roughly every 9 minutes. A per-monitor
+    lock also stops duplicate/overlapping collections of the same monitor,
+    whose late finishes kept pushing the next due time further out.
+    """
+    anchor = claimed_at or timezone.now()
+    lock_key = f"flowds:collect:{monitor.id}"
+    if not cache.add(lock_key, "1", timeout=900):
+        last = monitor.last_collected_at or anchor
+        return {"services": 0, "updated": 0, "skipped": True,
+                "last_collected_at": last.isoformat()}
+    try:
+        monitor.last_collected_at = anchor
         monitor.save(update_fields=["last_collected_at"])
-        return {"services": 0, "updated": 0,
-                "last_collected_at": monitor.last_collected_at.isoformat()}
-    interfaces = sorted({s.full_interface for s in services})
-    month_start = jalali_month_start()
-    results = nfsen.collect_batch(monitor, interfaces, month_start.isoformat(),
-                                  timezone.localdate().isoformat())
-    by_iface = {}
-    for item in results:
-        name = item.get("interface") or item.get("name") or ""
-        by_iface[name] = item
-    updated = 0
-    for service in services:
-        item = by_iface.get(service.full_interface)
-        if not item:
-            continue
-        updated += 1
-        upload = int(item.get("upload_bytes") or 0)
-        download = int(item.get("download_bytes") or 0)
-        total = int(item.get("total_bytes") or upload + download)
-        used = {"download": download, "upload": upload, "both": total}[service.traffic_calc]
-        service.used_bytes = used
-        if not service.period_start:
-            service.period_start = month_start
-        service.save(update_fields=["used_bytes", "period_start", "updated_at"])
-        TrafficSample.objects.create(service=service, upload_bytes=upload,
-                                     download_bytes=download, total_bytes=total)
-    monitor.last_collected_at = timezone.now()
-    monitor.save(update_fields=["last_collected_at"])
-    log("system", "system", f"collect monitor {monitor.device_name}", f"{len(services)} services")
-    return {"services": len(services), "updated": updated,
-            "last_collected_at": monitor.last_collected_at.isoformat()}
+        services = list(Service.objects.filter(monitor=monitor).select_related("device", "customer"))
+        if not services:
+            return {"services": 0, "updated": 0,
+                    "last_collected_at": anchor.isoformat()}
+        interfaces = sorted({s.full_interface for s in services})
+        month_start = jalali_month_start()
+        results = nfsen.collect_batch(monitor, interfaces, month_start.isoformat(),
+                                      timezone.localdate().isoformat())
+        by_iface = {}
+        for item in results:
+            name = item.get("interface") or item.get("name") or ""
+            by_iface[name] = item
+        updated = 0
+        for service in services:
+            item = by_iface.get(service.full_interface)
+            if not item:
+                continue
+            updated += 1
+            upload = int(item.get("upload_bytes") or 0)
+            download = int(item.get("download_bytes") or 0)
+            total = int(item.get("total_bytes") or upload + download)
+            used = {"download": download, "upload": upload, "both": total}[service.traffic_calc]
+            service.used_bytes = used
+            if not service.period_start:
+                service.period_start = month_start
+            service.save(update_fields=["used_bytes", "period_start", "updated_at"])
+            TrafficSample.objects.create(service=service, upload_bytes=upload,
+                                         download_bytes=download, total_bytes=total)
+        log("system", "system", f"collect monitor {monitor.device_name}", f"{len(services)} services")
+        return {"services": len(services), "updated": updated,
+                "last_collected_at": anchor.isoformat()}
+    finally:
+        cache.delete(lock_key)
 
 
 @shared_task
-def collect_monitor_task(monitor_id):
+def collect_monitor_task(monitor_id, claimed_at=None):
     monitor = Monitor.objects.get(pk=monitor_id)
-    return collect_monitor(monitor)
+    anchor = parse_datetime(claimed_at) if isinstance(claimed_at, str) else claimed_at
+    return collect_monitor(monitor, claimed_at=anchor)
 
 
 @shared_task
@@ -70,10 +89,18 @@ def collect_due_monitors():
     now = timezone.now()
     due = []
     for monitor in Monitor.objects.all():
-        if (monitor.last_collected_at is None or
+        if not (monitor.last_collected_at is None or
                 monitor.last_collected_at + timedelta(minutes=monitor.collect_interval_minutes) <= now):
+            continue
+        # Claim this cycle atomically at dispatch time: the next collection
+        # is due exactly one interval after this claim, and a second beat
+        # tick cannot enqueue a duplicate while this one is still running.
+        claimed = Monitor.objects.filter(
+            pk=monitor.pk, last_collected_at=monitor.last_collected_at,
+        ).update(last_collected_at=now)
+        if claimed:
             due.append(monitor.id)
-            collect_monitor_task.delay(monitor.id)
+            collect_monitor_task.delay(monitor.id, now.isoformat())
     return {"due": due}
 
 

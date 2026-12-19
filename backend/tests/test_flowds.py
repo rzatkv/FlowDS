@@ -802,6 +802,61 @@ class FlowDSTests(TestCase):
         self.assertEqual(r.status_code, 400)
         self.assertIn("unauthorized", r.data["diagnostic"])
 
+    def test_collect_interval_anchored_to_dispatch(self):
+        from datetime import timedelta
+
+        from django.conf import settings
+        from django.utils import timezone
+
+        from core import tasks
+
+        # beat checks every second so dispatch lands on the exact due minute
+        self.assertEqual(
+            settings.CELERY_BEAT_SCHEDULE["collect-due-monitors"]["schedule"], 1.0)
+        # every interval value the admin can set is honoured exactly:
+        # due at precisely that many minutes, not one second before
+        for minutes in (1, 3, 7, 15, 60):
+            self.monitor.collect_interval_minutes = minutes
+            self.monitor.last_collected_at = (
+                timezone.now() - timedelta(minutes=minutes, seconds=-1))
+            self.monitor.save()
+            with patch.object(tasks.collect_monitor_task, "delay") as delay:
+                self.assertEqual(tasks.collect_due_monitors()["due"], [])
+            delay.assert_not_called()
+            self.monitor.last_collected_at = timezone.now() - timedelta(minutes=minutes)
+            self.monitor.save()
+            with patch.object(tasks.collect_monitor_task, "delay") as delay:
+                self.assertEqual(
+                    tasks.collect_due_monitors()["due"], [self.monitor.id])
+            delay.assert_called_once()
+        self.monitor.collect_interval_minutes = 3
+        self.monitor.last_collected_at = timezone.now() - timedelta(minutes=3)
+        self.monitor.save()
+        with patch.object(tasks.collect_monitor_task, "delay") as delay:
+            result = tasks.collect_due_monitors()
+            # claimed at dispatch: an immediate second tick enqueues nothing
+            result2 = tasks.collect_due_monitors()
+        self.assertEqual(result["due"], [self.monitor.id])
+        self.assertEqual(result2["due"], [])
+        delay.assert_called_once()
+        claimed = delay.call_args[0][1]
+        self.monitor.refresh_from_db()
+        self.assertEqual(self.monitor.last_collected_at.isoformat(), claimed)
+        # not due again until exactly one interval after the claim
+        self.monitor.last_collected_at = timezone.now() - timedelta(minutes=2, seconds=59)
+        self.monitor.save()
+        with patch.object(tasks.collect_monitor_task, "delay") as delay:
+            self.assertEqual(tasks.collect_due_monitors()["due"], [])
+        delay.assert_not_called()
+        # a long collection does not push the anchor to its finish time
+        self.make_service()
+        anchor = timezone.now() - timedelta(minutes=6)
+        with patch("core.tasks.nfsen.collect_batch", return_value=[]):
+            out = tasks.collect_monitor(self.monitor, claimed_at=anchor)
+        self.assertEqual(out["last_collected_at"], anchor.isoformat())
+        self.monitor.refresh_from_db()
+        self.assertEqual(self.monitor.last_collected_at, anchor)
+
     def test_customer_name_english_capitalised(self):
         from core.names import normalize_customer_name
         self.assertEqual(normalize_customer_name("رضا کریمی"), "Reza Karimi")
