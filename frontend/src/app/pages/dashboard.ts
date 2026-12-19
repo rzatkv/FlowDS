@@ -9,7 +9,7 @@ import { I18n } from '../core/i18n';
 import { Icon } from '../shared/icon';
 import { Chart, ChartKind } from '../shared/ui';
 
-interface WidgetLayout { id: string; x: number; y: number; w: number; h: number; visible: boolean }
+interface WidgetLayout { id: string; x: number; y: number; w: number; h: number; visible: boolean; v?: number }
 interface DashboardData {
   cards?: Record<string, number | string>;
   widgets?: { id: string; title?: string; value?: number | string; items?: { label: string; value: string | number }[] }[];
@@ -29,7 +29,7 @@ const WIDGET_DEFS: { id: string; icon: string; fa: string; en: string; link?: st
 const DEFAULT_LAYOUT: WidgetLayout[] = WIDGET_DEFS.map((d, i) => ({
   id: d.id, x: (i % 2) * 6,
   y: i < 2 ? 0 : 2 + Math.floor((i - 2) / 2),
-  w: 6, h: i < 2 ? 2 : 1, visible: true,
+  w: 6, h: i < 2 ? 2 : 1, visible: true, v: 2,
 }));
 
 @Component({
@@ -139,6 +139,13 @@ const DEFAULT_LAYOUT: WidgetLayout[] = WIDGET_DEFS.map((d, i) => ({
   </div>`,
   styles: [`
     .widget-grid{position:relative;width:100%;min-width:0}
+    /* Healthy LMP-style fallback: even before GridStack initializes (or if
+       a saved layout is corrupt) every widget is a visible card in a
+       two-column grid, never one wide widget with the rest missing. */
+    .widget-grid:not(.grid-ready){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+    .widget-grid:not(.grid-ready)>.grid-stack-item{min-width:0;min-height:196px}
+    .widget-grid:not(.grid-ready) .widget{height:100%}
+    @media (max-width:900px){.widget-grid:not(.grid-ready){grid-template-columns:minmax(0,1fr)}}
     .widget{display:flex;flex-direction:column;min-width:0;overflow:hidden;transition:box-shadow .2s,transform .2s}
     :host ::ng-deep .widget-grid>.grid-stack-item{min-width:0}
     :host ::ng-deep .widget-grid>.grid-stack-item>.grid-stack-item-content{inset:8px}
@@ -178,8 +185,12 @@ const DEFAULT_LAYOUT: WidgetLayout[] = WIDGET_DEFS.map((d, i) => ({
       .summary-box{padding:12px;gap:10px;border-radius:18px}
       .summary-icon{width:36px;height:36px;border-radius:12px}
       .summary-text p{font-size:20px}
-      .widget-head{flex-wrap:wrap}
-      .widget-head h3{flex:1 1 120px;font-weight:700}
+      .widget-head{flex-wrap:nowrap;gap:4px}
+      .widget-head h3{flex:1 1 auto;font-size:13.5px;font-weight:700;overflow-wrap:normal}
+      .widget-head .spacer{display:none}
+      .widget-icon{width:34px;height:34px;border-radius:11px}
+      .widget-head .icon-btn{width:32px;height:32px;border-radius:10px}
+      .widget-head .btn-sm{padding:6px 8px;font-size:12px}
     }
   `],
 })
@@ -250,7 +261,16 @@ export class DashboardPage implements OnInit, OnDestroy {
     if (!this.layoutLoaded) {
       this.layoutLoaded = true;
       this.api.get<{ widgets: WidgetLayout[] }>('dashboard/layout/', {}, false).subscribe({
-        next: (r) => { if (r.widgets?.length) { this.layout.set(this.mergeLayout(r.widgets)); setTimeout(() => this.initGrid(true), 0); } },
+        next: (r) => {
+          if (r.widgets?.length) {
+            const repaired = this.mergeLayout(r.widgets);
+            this.layout.set(repaired);
+            localStorage.setItem('flowds-dashboard-layout', JSON.stringify(repaired));
+            // Persist a repaired layout so the corrupt one never returns.
+            if (JSON.stringify(repaired) !== JSON.stringify(r.widgets)) this.saveLayout();
+            requestAnimationFrame(() => this.initGrid(true));
+          }
+        },
         error: () => undefined,
       });
     }
@@ -270,6 +290,7 @@ export class DashboardPage implements OnInit, OnDestroy {
     // First render, or the visible set changed (hide/show): rebuild so
     // GridStack manages exactly the nodes Angular rendered.
     this.grid?.destroy(false);
+    el.classList.remove('grid-ready');
     const grid = GridStack.init({
       column: 12,
       cellHeight: 196,
@@ -287,6 +308,7 @@ export class DashboardPage implements OnInit, OnDestroy {
       resizable: { handles: 'se' },
     }, el);
     if (!grid) return;
+    el.classList.add('grid-ready');
     this.grid = grid;
     this.gridKey = key;
     const persist = (): void => this.persistGridLayout();
@@ -336,7 +358,7 @@ export class DashboardPage implements OnInit, OnDestroy {
     this.updateLayout(id, { visible: !this.layoutOf(id).visible });
     this.saveLayout();
     // DOM gains/loses a widget node: rebuild GridStack over the new set.
-    setTimeout(() => this.initGrid(true), 0);
+    requestAnimationFrame(() => this.initGrid(true));
   }
 
 
@@ -346,6 +368,7 @@ export class DashboardPage implements OnInit, OnDestroy {
       const next = found
         ? list.map((w) => (w.id === id ? { ...w, ...patch } : w))
         : [...list, { ...this.layoutOf(id), ...patch }];
+      next.forEach((w) => { w.v = 2; });
       localStorage.setItem('flowds-dashboard-layout', JSON.stringify(next));
       return next;
     });
@@ -364,21 +387,43 @@ export class DashboardPage implements OnInit, OnDestroy {
   }
 
   private mergeLayout(saved: WidgetLayout[]): WidgetLayout[] {
-    // Repair layouts persisted by the broken grid (1-column-wide widgets,
-    // out-of-range positions): fall back to the healthy default geometry
-    // while keeping the user's visibility choices.
-    return DEFAULT_LAYOUT.map((d) => {
-      const s = saved.find((x) => x.id === d.id);
-      if (!s) return { ...d };
-      const w = Number(s.w); const h = Number(s.h);
-      const x = Number(s.x); const y = Number(s.y);
-      const sane = Number.isFinite(w) && w >= 3 && w <= 12
-        && Number.isFinite(h) && h >= 1 && h <= 6
-        && Number.isFinite(x) && x >= 0 && x + w <= 12
-        && Number.isFinite(y) && y >= 0 && y <= 40;
+    // A layout is only trusted as a whole. The broken audit grid persisted
+    // individually "sane" but collectively corrupt layouts (one/two
+    // full-width widgets, the rest hidden or overlapping at 0,0), which
+    // rendered as a single wide widget with everything else missing.
+    // Legacy (unversioned) layouts that are not a complete, non-overlapping
+    // set of all widgets are repaired to the healthy default, all visible.
+    // Versioned layouts (saved by this code) keep the user's exact choices,
+    // including hidden widgets and full-width charts.
+    const byId = new Map<string, WidgetLayout>();
+    let corrupt = !Array.isArray(saved) || saved.length !== DEFAULT_LAYOUT.length;
+    for (const item of Array.isArray(saved) ? saved : []) {
+      if (!item || byId.has(item.id) || !DEFAULT_LAYOUT.some((d) => d.id === item.id)) corrupt = true;
+      else byId.set(item.id, item);
+    }
+    const normalized = DEFAULT_LAYOUT.map((d) => {
+      const item = byId.get(d.id);
+      if (!item) { corrupt = true; return { ...d }; }
+      const x = Number(item.x), y = Number(item.y), w = Number(item.w), h = Number(item.h);
+      const sane = [x, y, w, h].every(Number.isInteger)
+        && w >= 3 && w <= 12 && h >= 1 && h <= 6
+        && x >= 0 && x + w <= 12 && y >= 0 && y <= 40;
+      if (!sane) corrupt = true;
       return sane
-        ? { id: d.id, x, y, w, h, visible: s.visible !== false }
-        : { ...d, visible: s.visible !== false };
+        ? { id: d.id, x, y, w, h, visible: item.visible !== false, v: item.v }
+        : { ...d, visible: item.visible !== false, v: item.v };
     });
+    const visible = normalized.filter((w) => w.visible);
+    for (let i = 0; i < visible.length; i++) {
+      for (let j = i + 1; j < visible.length; j++) {
+        const a = visible[i], b = visible[j];
+        if (a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h) corrupt = true;
+      }
+    }
+    const versioned = normalized.every((w) => w.v === 2);
+    if (corrupt || (!versioned && visible.length !== DEFAULT_LAYOUT.length)) {
+      return DEFAULT_LAYOUT.map((d) => ({ ...d }));
+    }
+    return normalized;
   }
 }
