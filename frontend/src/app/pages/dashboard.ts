@@ -28,8 +28,8 @@ const WIDGET_DEFS: { id: string; icon: string; fa: string; en: string; link?: st
 ];
 const DEFAULT_LAYOUT: WidgetLayout[] = WIDGET_DEFS.map((d, i) => ({
   id: d.id, x: (i % 2) * 6,
-  y: i < 2 ? 0 : 2 + Math.floor((i - 2) / 2),
-  w: 6, h: i < 2 ? 2 : 1, visible: true, v: 7,
+  y: i < 2 ? 0 : 4 + Math.floor((i - 2) / 2) * 2,
+  w: 6, h: i < 2 ? 4 : 2, visible: true, v: 8,
 }));
 
 @Component({
@@ -92,8 +92,8 @@ const DEFAULT_LAYOUT: WidgetLayout[] = WIDGET_DEFS.map((d, i) => ({
           <div class="grid-stack-item" [attr.gs-id]="def.id"
                [attr.gs-x]="layoutOf(def.id).x" [attr.gs-y]="layoutOf(def.id).y"
                [attr.gs-w]="layoutOf(def.id).w" [attr.gs-h]="layoutOf(def.id).h"
-               gs-min-w="3" gs-max-h="6">
-          <section class="card widget grid-stack-item-content">
+               gs-min-w="3" gs-max-h="12">
+          <section class="card widget grid-stack-item-content" [class.is-collapsed]="collapsed().has(def.id)">
             <header class="widget-head">
               <span class="widget-icon"><app-icon [name]="def.icon" [size]="20" /></span>
               <h3>{{ i18n.t(def.fa, def.en) }}</h3>
@@ -105,13 +105,16 @@ const DEFAULT_LAYOUT: WidgetLayout[] = WIDGET_DEFS.map((d, i) => ({
                       [attr.aria-label]="i18n.t('بازخوانی ویجت', 'Refresh widget')">
                 <app-icon name="refresh" [size]="16" />
               </button>
-              <button type="button" class="btn btn-ghost icon-btn" (click)="toggleCollapse(def.id)"
-                      [attr.aria-label]="i18n.t('جمع کردن ویجت', 'Collapse widget')">
+              <button type="button" class="btn btn-ghost icon-btn collapse-btn" [class.is-collapsed]="collapsed().has(def.id)"
+                      (click)="toggleCollapse(def.id)"
+                      [attr.aria-expanded]="!collapsed().has(def.id)"
+                      [attr.aria-label]="collapsed().has(def.id) ? i18n.t('باز کردن ویجت', 'Expand widget') : i18n.t('جمع کردن ویجت', 'Collapse widget')">
                 <app-icon name="chevron" [size]="16" />
               </button>
-              <button type="button" class="btn btn-ghost icon-btn" (click)="toggleVisible(def.id)"
-                      [attr.aria-label]="i18n.t('پنهان کردن ویجت', 'Hide widget')">
-                <app-icon name="eye-off" [size]="16" />
+              <button type="button" class="btn btn-ghost icon-btn eye-btn" (click)="toggleCollapse(def.id)"
+                      [attr.aria-expanded]="!collapsed().has(def.id)"
+                      [attr.aria-label]="collapsed().has(def.id) ? i18n.t('باز کردن ویجت', 'Expand widget') : i18n.t('جمع کردن ویجت', 'Collapse widget')">
+                <app-icon [name]="collapsed().has(def.id) ? 'eye-off' : 'eye'" [size]="16" />
               </button>
               <button type="button" class="btn btn-ghost icon-btn drag-handle"
                       [attr.aria-label]="i18n.t('جابه‌جایی ویجت', 'Move widget')">
@@ -157,6 +160,9 @@ const DEFAULT_LAYOUT: WidgetLayout[] = WIDGET_DEFS.map((d, i) => ({
     .widget-head h3{margin:0;font-size:15.5px;font-weight:900;flex:1;min-width:0;line-height:1.5;overflow-wrap:anywhere}
     .widget-icon{width:40px;height:40px;border-radius:13px;display:grid;place-items:center;background:var(--accent-gradient);color:#fff;flex:none}
     .spacer{flex:1}
+    .collapse-btn app-icon{display:block;transition:transform .2s}
+    .collapse-btn.is-collapsed app-icon{transform:rotate(180deg)}
+    .widget.is-collapsed .widget-head{margin-bottom:0}
     .drag-handle{cursor:grab;touch-action:none}
     .drag-handle:active{cursor:grabbing}
     .widget-value{font-size:32px;font-weight:900;padding:14px 4px}
@@ -204,7 +210,8 @@ export class DashboardPage implements OnInit, OnDestroy {
   customizing = signal(false);
   data = signal<DashboardData>({});
   layout = signal<WidgetLayout[]>(this.readLocalLayout());
-  collapsed = signal<Set<string>>(new Set());
+  collapsed = signal<Set<string>>(this.readCollapsed());
+  private expandedHeights = new Map<string, number>();
   private gridEl?: ElementRef<HTMLDivElement>;
   // Setter (not AfterViewChecked): signal-driven updates do not run
   // view-checked hooks, but the query setter fires when the grid
@@ -227,10 +234,33 @@ export class DashboardPage implements OnInit, OnDestroy {
     return v === undefined || v === null ? '—' : this.i18n.num(v);
   }
 
+  private readCollapsed(): Set<string> {
+    try {
+      const raw = localStorage.getItem('flowds-dashboard-collapsed');
+      if (raw) return new Set(JSON.parse(raw) as string[]);
+    } catch { /* default: all expanded */ }
+    return new Set();
+  }
+
   toggleCollapse(id: string): void {
+    // WHMCS/LMP behaviour: the eye/chevron collapses the widget body in
+    // place (header stays) and the same button expands it again. The
+    // widget is never removed; hiding is only via Customize checkboxes.
     const next = new Set(this.collapsed());
-    if (next.has(id)) next.delete(id); else next.add(id);
+    const collapsing = !next.has(id);
+    if (collapsing) next.add(id); else next.delete(id);
     this.collapsed.set(next);
+    try { localStorage.setItem('flowds-dashboard-collapsed', JSON.stringify([...next])); } catch { /* ignore */ }
+    const el = this.gridEl?.nativeElement.querySelector<HTMLElement>(`[gs-id="${id}"]`);
+    if (this.grid && el) {
+      if (collapsing) {
+        this.expandedHeights.set(id, this.layoutOf(id).h);
+        this.grid.update(el, { h: 1 });
+      } else {
+        this.grid.update(el, { h: this.expandedHeights.get(id) ?? this.layoutOf(id).h });
+      }
+      this.persistGridLayout();
+    }
   }
 
   constructor() {
@@ -293,14 +323,13 @@ export class DashboardPage implements OnInit, OnDestroy {
     el.classList.remove('grid-ready');
     const grid = GridStack.init({
       column: 12,
-      cellHeight: 196,
+      cellHeight: 98,
       margin: 8,
       handle: '.drag-handle',
       // GridStack's default drag-cancel list includes <button>, which
       // would make our button handle undraggable.
       draggable: { cancel: 'input,textarea,select,option' },
       rtl: document.dir === 'rtl',
-      mode: 'float',
       columnOpts: {
         breakpoints: [{ w: 900, c: 1, layout: 'list' }],
         breakpointForWindow: true,
@@ -311,6 +340,10 @@ export class DashboardPage implements OnInit, OnDestroy {
     el.classList.add('grid-ready');
     this.grid = grid;
     this.gridKey = key;
+    for (const id of this.collapsed()) {
+      const el2 = el.querySelector<HTMLElement>(`[gs-id="${id}"]`);
+      if (el2) { this.expandedHeights.set(id, this.layoutOf(id).h); grid.update(el2, { h: 1 }); }
+    }
     this.syncGridPositions();
     const persist = (): void => this.persistGridLayout();
     grid.on('dragstop', persist);
@@ -334,8 +367,11 @@ export class DashboardPage implements OnInit, OnDestroy {
       const next = list.map((w) => {
         const item = byId.get(w.id);
         return item
-          ? { ...w, x: item.x ?? w.x, y: item.y ?? w.y, w: item.w ?? w.w, h: item.h ?? w.h, v: 7 }
-          : { ...w, v: 7 };
+          ? { ...w, x: item.x ?? w.x, y: item.y ?? w.y, w: item.w ?? w.w,
+              // A collapsed widget's shrunk height is view state, not layout:
+              // keep its expanded height so reopening after reload restores it.
+              h: this.collapsed().has(w.id) ? w.h : (item.h ?? w.h), v: 8 }
+          : { ...w, v: 8 };
       });
       localStorage.setItem('flowds-dashboard-layout', JSON.stringify(next));
       return next;
@@ -348,7 +384,7 @@ export class DashboardPage implements OnInit, OnDestroy {
   }
 
   layoutOf(id: string): WidgetLayout {
-    return this.layout().find((w) => w.id === id) ?? { id, x: 0, y: 99, w: 6, h: 2, visible: true };
+    return this.layout().find((w) => w.id === id) ?? { id, x: 0, y: 99, w: 6, h: 4, visible: true };
   }
 
   chartOf(id: string) {
@@ -406,7 +442,7 @@ export class DashboardPage implements OnInit, OnDestroy {
       const next = found
         ? list.map((w) => (w.id === id ? { ...w, ...patch } : w))
         : [...list, { ...this.layoutOf(id), ...patch }];
-      next.forEach((w) => { w.v = 6; });
+      next.forEach((w) => { w.v = 8; });
       localStorage.setItem('flowds-dashboard-layout', JSON.stringify(next));
       return next;
     });
@@ -444,8 +480,8 @@ export class DashboardPage implements OnInit, OnDestroy {
       if (!item) { corrupt = true; return { ...d }; }
       const x = Number(item.x), y = Number(item.y), w = Number(item.w), h = Number(item.h);
       const sane = [x, y, w, h].every(Number.isInteger)
-        && w >= 3 && w <= 12 && h >= 1 && h <= 6
-        && x >= 0 && x + w <= 12 && y >= 0 && y <= 40;
+        && w >= 3 && w <= 12 && h >= 1 && h <= 12
+        && x >= 0 && x + w <= 12 && y >= 0 && y <= 80;
       if (!sane) corrupt = true;
       return sane
         ? { id: d.id, x, y, w, h, visible: item.visible !== false, v: item.v }
@@ -458,7 +494,7 @@ export class DashboardPage implements OnInit, OnDestroy {
         if (a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h) corrupt = true;
       }
     }
-    const versioned = normalized.every((w) => w.v === 7);
+    const versioned = normalized.every((w) => w.v === 8);
     if (corrupt || (!versioned && visible.length !== DEFAULT_LAYOUT.length)) {
       return DEFAULT_LAYOUT.map((d) => ({ ...d }));
     }
