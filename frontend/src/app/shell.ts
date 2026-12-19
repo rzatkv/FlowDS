@@ -35,9 +35,9 @@ const MENU: (MenuItem | MenuGroup)[] = [
     { path: '/services/traffic', icon: 'service-traffic', key: 'serviceTraffic' },
   ]},
   { icon: 'api-keys', key: 'apiMenu', items: [
-    { path: '/api/keys', icon: 'api-keys', key: 'apiKeys' },
-    { path: '/api/roles', icon: 'api-roles', key: 'apiRoles' },
-    { path: '/api/docs', icon: 'api-docs', key: 'apiDocs' },
+    { path: '/web-service/keys', icon: 'api-keys', key: 'apiKeys' },
+    { path: '/web-service/roles', icon: 'api-roles', key: 'apiRoles' },
+    { path: '/web-service/docs', icon: 'api-docs', key: 'apiDocs' },
   ]},
   { icon: 'logs', key: 'logsMenu', items: [
     { path: '/logs/system', icon: 'logs', key: 'logsSystem' },

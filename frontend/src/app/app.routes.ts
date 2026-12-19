@@ -40,9 +40,14 @@ export const routes: Routes = [
       { path: 'services', component: ServicesPage },
       { path: 'services/control', component: ServiceControlPage },
       { path: 'services/traffic', component: ServiceTrafficPage },
-      { path: 'api/keys', component: ApiKeysPage },
-      { path: 'api/roles', component: ApiRolesPage },
-      { path: 'api/docs', component: ApiDocsPage },
+      // NOTE: never put SPA routes under /api/ — Nginx proxies /api/ to
+      // Django, so a direct visit/refresh there returns backend Not Found.
+      { path: 'web-service/keys', component: ApiKeysPage },
+      { path: 'web-service/roles', component: ApiRolesPage },
+      { path: 'web-service/docs', component: ApiDocsPage },
+      { path: 'api/keys', redirectTo: 'web-service/keys', pathMatch: 'full' },
+      { path: 'api/roles', redirectTo: 'web-service/roles', pathMatch: 'full' },
+      { path: 'api/docs', redirectTo: 'web-service/docs', pathMatch: 'full' },
       { path: 'logs/system', component: SystemLogsPage },
       { path: 'logs/terminal', component: TerminalLogsPage },
       { path: 'logs/api', component: ApiLogsPage },
