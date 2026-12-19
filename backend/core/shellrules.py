@@ -102,7 +102,10 @@ def render_shell(body, service=None, device=None):
                     rendered = line
                     for k, v in values.items():
                         rendered = rendered.replace(k, v)
-                    rendered = rendered.replace("%ipaddress%", ip)
+                    rendered = rendered.replace("%ipaddress%", ip).strip()
+                    # Every IP line must carry the ip address command.
+                    if not rendered.lower().startswith("ip address "):
+                        rendered = "ip address " + rendered
                     if idx > 0:
                         rendered = rendered.rstrip() + " secondary"
                     out.append(rendered)

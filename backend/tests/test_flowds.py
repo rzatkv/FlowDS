@@ -130,6 +130,10 @@ class FlowDSTests(TestCase):
                                 "clientname": "رضا کریمی"})
         self.assertEqual(text, "سلام رضا کریمی، سرور srv-1 به 80 درصد رسید")
         self.assertNotIn("%", text)
+        # Bare %ipaddress% still gets the ip address command on every IP.
+        bare = render_shell("interface %interface_name%\n%ipaddress%", service=service)
+        self.assertEqual(bare[1:], ["ip address 192.168.1.1/24",
+                                    "ip address 192.168.2.1/24 secondary"])
 
     def test_show_version_parse(self):
         parsed = parse_show_version(SHOW_VERSION)
