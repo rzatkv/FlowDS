@@ -77,8 +77,23 @@ def test_and_show_version(device):
         client.close()
 
 
-def run_commands(device, commands):
-    """Execute line by line; stop on first error. Returns (ok, full_log, error)."""
+def _send(channel, log_parts, command, wait=1.2):
+    log_parts.append(f"{command}\n")
+    channel.send(command + "\n")
+    output = _read(channel, wait)
+    log_parts.append(output)
+    return output
+
+
+def run_commands(device, commands, config_mode=False):
+    """Execute line by line; stop on first error. Returns (ok, full_log, error).
+
+    Shell bodies hold interface-submode commands only (``configure`` is a
+    forbidden token in a shell), so with ``config_mode`` the executor itself
+    enters privileged/config mode first and leaves it afterwards; sending
+    ``interface ...`` straight at the exec prompt fails on a real Cisco.
+    Terminal (show) commands run at the exec prompt as-is.
+    """
     log_parts = []
     try:
         client = _connect(device)
@@ -86,16 +101,36 @@ def run_commands(device, commands):
         return False, f"login failed: {exc}\n", str(exc)
     try:
         channel = client.invoke_shell()
-        log_parts.append(_read(channel))
+        banner = _read(channel)
+        log_parts.append(banner)
+        if config_mode:
+            if banner.rstrip().endswith(">"):
+                # User exec: try enable. No enable secret is stored, so if the
+                # device asks for one, stop cleanly instead of letting the
+                # next command be consumed as a password attempt.
+                output = _send(channel, log_parts, "enable")
+                if "assword" in output:
+                    channel.send("\x03")
+                    log_parts.append(_read(channel, 0.5))
+                    error = "enable password required: use a privilege 15 account"
+                    log_parts.append(error + "\n")
+                    return False, "".join(log_parts), error
+            output = _send(channel, log_parts, "configure terminal")
+            if any(p in output for p in ERROR_PATTERNS) or "(config" not in output:
+                error = output.strip() or "could not enter configure terminal"
+                channel.send("exit\n")
+                log_parts.append(_read(channel, 0.5))
+                return False, "".join(log_parts), error
         for command in commands:
-            log_parts.append(f"{command}\n")
-            channel.send(command + "\n")
-            output = _read(channel)
-            log_parts.append(output)
+            output = _send(channel, log_parts, command)
             if any(p in output for p in ERROR_PATTERNS):
+                if config_mode:
+                    _send(channel, log_parts, "end", wait=0.5)
                 channel.send("exit\n")
                 log_parts.append(_read(channel, 0.5))
                 return False, "".join(log_parts), output.strip()
+        if config_mode and not (commands and commands[-1].strip().lower() == "end"):
+            _send(channel, log_parts, "end", wait=0.5)
         channel.send("exit\n")
         log_parts.append(_read(channel, 0.5))
         return True, "".join(log_parts), ""

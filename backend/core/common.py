@@ -101,7 +101,7 @@ def run_shell_execution(device, shell, operation, service=None):
         execution.finished_at = timezone.now()
         execution.save()
         return execution
-    ok, full_log, error = sshutil.run_commands(device, commands)
+    ok, full_log, error = sshutil.run_commands(device, commands, config_mode=True)
     execution.status = "success" if ok else "failed"
     execution.log = full_log
     execution.finished_at = timezone.now()
