@@ -12,6 +12,8 @@ interface LoginResult { access?: string; refresh?: string; user?: StaffUser; req
 interface PublicSettings {
   google_captcha_enabled?: boolean; google_captcha_site_key?: string;
   custom_captcha_enabled?: boolean; google_client_id?: string; telegram_bot_username?: string;
+  google_login_enabled?: boolean; telegram_login_enabled?: boolean;
+  captcha_google_enabled?: boolean; google_site_key?: string; captcha_custom_enabled?: boolean;
   panel_name_fa?: string; panel_name_en?: string;
 }
 
@@ -156,21 +158,13 @@ declare global {
           </form>
         }
 
-        <div class="divider"><span>{{ i18n.t('یا', 'or') }}</span></div>
-        <div class="social">
-          <div id="google-btn"></div>
-          @if (!settings()?.google_client_id) {
-            <button type="button" class="btn wide" (click)="socialUnavailable()">
-              <app-icon name="google" [size]="19" />{{ i18n.t('ورود با گوگل', 'Sign in with Google') }}
-            </button>
-          }
-          <div id="telegram-btn"></div>
-          @if (!settings()?.telegram_bot_username) {
-            <button type="button" class="btn wide" (click)="socialUnavailable()">
-              <app-icon name="telegram" [size]="19" />{{ i18n.t('ورود با تلگرام', 'Sign in with Telegram') }}
-            </button>
-          }
-        </div>
+        @if (googleEnabled() || telegramEnabled()) {
+          <div class="divider"><span>{{ i18n.t('یا', 'or') }}</span></div>
+          <div class="social">
+            @if (googleEnabled()) { <div id="google-btn"></div> }
+            @if (telegramEnabled()) { <div id="telegram-btn"></div> }
+          </div>
+        }
       </section>
     </div>
 
@@ -347,7 +341,14 @@ export class LoginPage implements OnInit {
     if (this.auth.loggedIn) { void this.router.navigate(['/dashboard']); return; }
     setInterval(() => this.slide.update((s) => (s + 1) % 3), 5000);
     this.api.get<PublicSettings>('settings/', {}, false).subscribe({
-      next: (s) => { this.settings.set(s); this.initSocial(s); if (s.custom_captcha_enabled) this.loadCaptcha(); this.initRecaptcha(s); },
+      next: (raw) => {
+        const s: PublicSettings = { ...raw,
+          google_captcha_enabled: raw.google_captcha_enabled ?? raw.captcha_google_enabled,
+          google_captcha_site_key: raw.google_captcha_site_key ?? raw.google_site_key,
+          custom_captcha_enabled: raw.custom_captcha_enabled ?? raw.captcha_custom_enabled };
+        this.settings.set(s); this.initSocial(s);
+        if (s.custom_captcha_enabled) this.loadCaptcha(); this.initRecaptcha(s);
+      },
       error: () => undefined,
     });
   }
@@ -377,8 +378,11 @@ export class LoginPage implements OnInit {
     document.head.appendChild(script);
   }
 
+  googleEnabled(): boolean { const s = this.settings(); return !!(s?.google_login_enabled && s.google_client_id); }
+  telegramEnabled(): boolean { const s = this.settings(); return !!(s?.telegram_login_enabled && s.telegram_bot_username); }
+
   private initSocial(s: PublicSettings): void {
-    if (s.google_client_id) {
+    if (s.google_login_enabled && s.google_client_id) {
       const script = document.createElement('script');
       script.src = 'https://accounts.google.com/gsi/client';
       script.async = true;
@@ -392,7 +396,7 @@ export class LoginPage implements OnInit {
       };
       document.head.appendChild(script);
     }
-    if (s.telegram_bot_username) {
+    if (s.telegram_login_enabled && s.telegram_bot_username) {
       window.onTelegramAuth = (user) => this.socialLogin('auth/login/telegram/', user);
       const script = document.createElement('script');
       script.src = 'https://telegram.org/js/telegram-widget.js?22';
@@ -403,10 +407,6 @@ export class LoginPage implements OnInit {
       script.setAttribute('data-request-access', 'write');
       document.getElementById('telegram-btn')?.appendChild(script);
     }
-  }
-
-  socialUnavailable(): void {
-    this.toasts.err(this.i18n.t('این روش ورود در تنظیمات فعال نشده است.', 'This sign-in method is not enabled in settings.'));
   }
 
   private socialLogin(path: string, body: unknown): void {

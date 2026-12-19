@@ -44,7 +44,10 @@ class SystemSettings(models.Model):
     google_site_key = models.CharField(max_length=255, blank=True)
     google_secret_enc = models.TextField(blank=True)
     google_client_id = models.CharField(max_length=255, blank=True)
+    google_login_enabled = models.BooleanField(default=False)
+    telegram_bot_username = models.CharField(max_length=255, blank=True)
     telegram_bot_token_enc = models.TextField(blank=True)
+    telegram_login_enabled = models.BooleanField(default=False)
     sms_provider = models.CharField(max_length=32, choices=[("melipayamak", "melipayamak"), ("ippanel", "ippanel")],
                                     default="melipayamak")
     sms_username = models.CharField(max_length=255, blank=True)

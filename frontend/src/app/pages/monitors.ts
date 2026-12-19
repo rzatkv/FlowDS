@@ -495,6 +495,7 @@ export class PurchasesPage {
           <p class="muted" style="margin:12px 0 0;font-weight:700">{{ i18n.t(def.fa, def.en) }}</p>
           <p class="value">{{ cards()?.[def.key]?.name || '—' }}</p>
           <p class="muted" style="margin:0">{{ i18n.bytes(cards()?.[def.key]?.bytes) }}</p>
+          <span class="stat-deco"><app-icon [name]="def.icon" [size]="76" /></span>
         </section>
       }
     </div>

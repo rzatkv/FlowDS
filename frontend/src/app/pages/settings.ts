@@ -7,7 +7,7 @@ import { Modal } from '../shared/ui';
 import { Theme } from '../core/theme';
 import { Icon } from '../shared/icon';
 
-type SettingsTab = 'general' | 'captcha' | 'sms' | 'theme' | 'session' | 'languages';
+type SettingsTab = 'general' | 'captcha' | 'sms' | 'theme' | 'session' | 'languages' | 'connections';
 
 function pick(obj: Record<string, unknown>, keys: string[]): unknown {
   for (const k of keys) if (obj[k] !== undefined && obj[k] !== null) return obj[k];
@@ -32,25 +32,15 @@ function asText(v: unknown): string { return typeof v === 'string' ? v : v === u
     @if (loading()) { <p class="empty">{{ i18n.d('loading') }}</p> }
     @else {
     <div class="card settings-card">
-      <div class="tabs settings-tabs" role="tablist">
-        <button type="button" class="tab-btn" [class.active]="tab() === 'general'" (click)="tab.set('general')">
-          <app-icon name="globe" [size]="17" /> {{ i18n.t('عمومی و زبان', 'General & language') }}
-        </button>
-        <button type="button" class="tab-btn" [class.active]="tab() === 'captcha'" (click)="tab.set('captcha')">
-          <app-icon name="shield" [size]="17" /> {{ i18n.t('کپچا', 'Captcha') }}
-        </button>
-        <button type="button" class="tab-btn" [class.active]="tab() === 'sms'" (click)="tab.set('sms')">
-          <app-icon name="sms" [size]="17" /> {{ i18n.t('پیامک', 'SMS') }}
-        </button>
-        <button type="button" class="tab-btn" [class.active]="tab() === 'theme'" (click)="tab.set('theme')">
-          <app-icon name="palette" [size]="17" /> {{ i18n.d('theme') }}
-        </button>
-        <button type="button" class="tab-btn" [class.active]="tab() === 'session'" (click)="tab.set('session')">
-          <app-icon name="lock" [size]="17" /> {{ i18n.t('نشست پرسنل', 'Staff session') }}
-        </button>
-        <button type="button" class="tab-btn" [class.active]="tab() === 'languages'" (click)="tab.set('languages')">
-          <app-icon name="globe" [size]="17" /> {{ i18n.t('مدیریت زبان‌ها', 'Language management') }}
-        </button>
+      <div class="settings-tiles" role="tablist">
+        @for (tile of tiles; track tile.id) {
+          <button type="button" class="settings-tile" [class.active]="tab() === tile.id"
+                  (click)="tab.set(tile.id)" role="tab" [attr.aria-selected]="tab() === tile.id">
+            <span class="tile-icon"><app-icon [name]="tile.icon" [size]="24" /></span>
+            <span class="tile-title">{{ i18n.t(tile.fa, tile.en) }}</span>
+            <span class="tile-desc">{{ i18n.t(tile.descFa, tile.descEn) }}</span>
+          </button>
+        }
       </div>
 
       @if (tab() === 'general') {
@@ -265,6 +255,46 @@ function asText(v: unknown): string { return typeof v === 'string' ? v : v === u
         </div>
       }
 
+      @if (tab() === 'connections') {
+        <div class="settings-panel settings-stack">
+          <div class="settings-section">
+            <label class="check settings-check">
+              <input type="checkbox" [(ngModel)]="form.google_login_enabled" name="google_login_enabled">
+              <app-icon name="google" [size]="19" />
+              <span>{{ i18n.t('ورود با گوگل', 'Sign in with Google') }}</span>
+            </label>
+            <div class="form-grid" style="margin-top:14px">
+              <div class="field">
+                <label>{{ i18n.t('شناسه مشتری گوگل (Client ID)', 'Google Client ID') }}</label>
+                <input class="input mono" dir="ltr" [(ngModel)]="form.google_client_id"
+                       name="google_client_id" autocomplete="off">
+              </div>
+            </div>
+          </div>
+          <div class="settings-section">
+            <label class="check settings-check">
+              <input type="checkbox" [(ngModel)]="form.telegram_login_enabled" name="telegram_login_enabled">
+              <app-icon name="telegram" [size]="19" />
+              <span>{{ i18n.t('ورود با تلگرام', 'Sign in with Telegram') }}</span>
+            </label>
+            <div class="form-grid" style="margin-top:14px">
+              <div class="field">
+                <label>{{ i18n.t('نام کاربری ربات تلگرام', 'Telegram bot username') }}</label>
+                <input class="input mono" dir="ltr" [(ngModel)]="form.telegram_bot_username"
+                       name="telegram_bot_username" autocomplete="off" placeholder="@botname">
+              </div>
+              <div class="field">
+                <label>{{ i18n.t('توکن ربات تلگرام', 'Telegram bot token') }}</label>
+                <input class="input mono" dir="ltr" type="password" [(ngModel)]="form.telegram_bot_token"
+                       name="telegram_bot_token" autocomplete="new-password"
+                       [placeholder]="secretSaved.telegram ? i18n.t('ذخیره شده است؛ برای تغییر مقدار جدید وارد کنید', 'Saved; enter a new value to change it') : ''">
+              </div>
+            </div>
+          </div>
+          <span class="muted">{{ i18n.t('دکمه هر روش ورود فقط وقتی در صفحه ورود نشان داده می‌شود که اینجا فعال و تنظیم شده باشد.', 'Each sign-in button appears on the login page only when enabled and configured here.') }}</span>
+        </div>
+      }
+
       <div class="settings-savebar">
         <button type="button" class="btn btn-primary" [disabled]="busy()" (click)="save()">
           <app-icon name="check" [size]="18" />{{ i18n.d('save') }}
@@ -296,6 +326,22 @@ function asText(v: unknown): string { return typeof v === 'string' ? v : v === u
     .settings-card{padding:24px;border-radius:24px;overflow:hidden}
     .settings-card::before{content:"";position:absolute;inset:0 0 auto 0;height:4px;
       background:var(--accent-gradient);opacity:.9;pointer-events:none}
+    .settings-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px;margin-bottom:22px}
+    .settings-tile{display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:start;
+      padding:18px;border-radius:19px;cursor:pointer;font:inherit;color:var(--text);
+      border:1px solid color-mix(in srgb,var(--accent) 14%,var(--border));
+      background:linear-gradient(165deg,color-mix(in srgb,var(--surface) 92%,transparent),
+        color-mix(in srgb,var(--accent) 6%,var(--surface-2)));
+      box-shadow:0 10px 26px color-mix(in srgb,var(--accent) 8%,rgba(20,18,60,.07));
+      transition:transform .18s,box-shadow .18s,border-color .18s}
+    .settings-tile:hover{transform:translateY(-3px);
+      box-shadow:0 16px 34px color-mix(in srgb,var(--accent) 16%,rgba(20,18,60,.1))}
+    .settings-tile.active{border-color:var(--accent);
+      background:linear-gradient(165deg,var(--accent-soft),color-mix(in srgb,var(--accent) 12%,var(--surface)))}
+    .tile-icon{display:grid;place-items:center;width:48px;height:48px;border-radius:15px;color:#fff;
+      background:var(--accent-gradient);box-shadow:0 10px 22px color-mix(in srgb,var(--accent) 38%,transparent)}
+    .tile-title{font-weight:900;font-size:15.5px}
+    .tile-desc{font-size:12.5px;color:var(--muted);line-height:1.7}
     .settings-tabs{display:flex;gap:6px;flex-wrap:wrap;padding:6px;margin-bottom:22px;
       border:1px solid color-mix(in srgb,var(--accent) 16%,var(--border));border-radius:18px;
       background:linear-gradient(160deg,color-mix(in srgb,var(--surface-2) 88%,transparent),
@@ -367,11 +413,20 @@ export class SettingsPage implements OnInit {
   private toasts = inject(Toasts);
   readonly langs = SUPPORTED_LANGS;
   readonly smsVars = ['%servername%', '%percentage%', '%clientname%'];
+  readonly tiles: { id: SettingsTab; icon: string; fa: string; en: string; descFa: string; descEn: string }[] = [
+    { id: 'general', icon: 'globe', fa: 'عمومی', en: 'General', descFa: 'نام پنل و زبان', descEn: 'Panel name and language' },
+    { id: 'captcha', icon: 'shield', fa: 'کپچا', en: 'Captcha', descFa: 'کپچای گوگل و سفارشی', descEn: 'Google and custom captcha' },
+    { id: 'sms', icon: 'sms', fa: 'پیامک', en: 'SMS', descFa: 'ارائه‌دهنده و قالب پیامک', descEn: 'SMS provider and template' },
+    { id: 'connections', icon: 'network', fa: 'اتصال‌ها', en: 'Connections', descFa: 'ورود با گوگل و تلگرام', descEn: 'Google and Telegram sign-in' },
+    { id: 'theme', icon: 'palette', fa: 'تم', en: 'Theme', descFa: 'حالت نمایش و رنگ تم', descEn: 'Display mode and theme color' },
+    { id: 'session', icon: 'lock', fa: 'نشست', en: 'Session', descFa: 'مدت نشست پرسنل', descEn: 'Staff session duration' },
+    { id: 'languages', icon: 'globe', fa: 'زبان‌ها', en: 'Languages', descFa: 'ویرایش ترجمه‌ها', descEn: 'Edit translations' },
+  ];
   tab = signal<SettingsTab>('general');
   loading = signal(true);
   busy = signal(false);
   errors = signal<Record<string, string[]>>({});
-  secretSaved = { google: false, smsPassword: false, smsApiKey: false };
+  secretSaved = { google: false, smsPassword: false, smsApiKey: false, telegram: false };
   editLang: Lang = 'fa';
   langSearch = '';
   langPage = signal(1);
@@ -383,6 +438,8 @@ export class SettingsPage implements OnInit {
     custom_captcha_enabled: false,
     sms_provider: 'melipayamak', sms_username: '', sms_password: '',
     sms_from: '', sms_api_key: '', sms_pattern: '', sms_template: '', session_duration_hours: 24,
+    google_login_enabled: false, google_client_id: '',
+    telegram_login_enabled: false, telegram_bot_username: '', telegram_bot_token: '',
   };
 
   ngOnInit(): void {
@@ -408,11 +465,17 @@ export class SettingsPage implements OnInit {
     this.form.sms_template = asText(pick(s, ['sms_template']));
     const sessionHours = Number(pick(s, ['session_hours', 'session_duration_hours']));
     if (Number.isFinite(sessionHours) && sessionHours > 0) this.form.session_duration_hours = sessionHours;
-    this.secretSaved.google = asBool(pick(s, ['google_captcha_secret_set', 'has_google_captcha_secret']));
+    this.form.google_login_enabled = asBool(pick(s, ['google_login_enabled']));
+    this.form.google_client_id = asText(pick(s, ['google_client_id']));
+    this.form.telegram_login_enabled = asBool(pick(s, ['telegram_login_enabled']));
+    this.form.telegram_bot_username = asText(pick(s, ['telegram_bot_username']));
+    this.secretSaved.telegram = asBool(pick(s, ['has_telegram_bot_token', 'telegram_bot_token_set']));
+    this.secretSaved.google = asBool(pick(s, ['google_captcha_secret_set', 'has_google_secret', 'has_google_captcha_secret']));
     this.secretSaved.smsPassword = asBool(pick(s, ['sms_password_set', 'has_sms_password']));
     this.secretSaved.smsApiKey = asBool(pick(s, ['sms_api_key_set', 'has_sms_api_key']));
     // Write-only secrets are never populated from the server.
     this.form.google_captcha_secret = '';
+    this.form.telegram_bot_token = '';
     this.form.sms_password = '';
     this.form.sms_api_key = '';
   }
@@ -495,18 +558,23 @@ export class SettingsPage implements OnInit {
       panel_name_fa: this.form.panel_name_fa.trim(),
       panel_name_en: this.form.panel_name_en.trim(),
       language: this.form.language,
-      google_captcha_enabled: this.form.google_captcha_enabled,
-      google_captcha_site_key: this.form.google_captcha_site_key.trim(),
-      custom_captcha_enabled: this.form.custom_captcha_enabled,
+      captcha_google_enabled: this.form.google_captcha_enabled,
+      google_site_key: this.form.google_captcha_site_key.trim(),
+      captcha_custom_enabled: this.form.custom_captcha_enabled,
+      google_login_enabled: this.form.google_login_enabled,
+      google_client_id: this.form.google_client_id.trim(),
+      telegram_login_enabled: this.form.telegram_login_enabled,
+      telegram_bot_username: this.form.telegram_bot_username.trim().replace(/^@/, ''),
       sms_provider: this.form.sms_provider,
       sms_username: this.form.sms_username.trim(),
-      sms_from: this.form.sms_from.trim(),
+      sms_sender: this.form.sms_from.trim(),
       sms_pattern: this.form.sms_pattern.trim(),
       sms_template: this.form.sms_template,
       session_hours: Math.min(720, Math.max(1, Math.round(this.form.session_duration_hours || 24))),
     };
     // Only non-empty secret fields are sent, so saved secrets stay untouched.
-    if (this.form.google_captcha_secret) body['google_captcha_secret'] = this.form.google_captcha_secret;
+    if (this.form.google_captcha_secret) body['google_secret'] = this.form.google_captcha_secret;
+    if (this.form.telegram_bot_token) body['telegram_bot_token'] = this.form.telegram_bot_token;
     if (this.form.sms_password) body['sms_password'] = this.form.sms_password;
     if (this.form.sms_api_key) body['sms_api_key'] = this.form.sms_api_key;
     this.api.patch<Record<string, unknown>>('settings/', body).subscribe({
@@ -677,6 +745,22 @@ export class SettingsPage implements OnInit {
     .settings-card{padding:24px;border-radius:24px;overflow:hidden}
     .settings-card::before{content:"";position:absolute;inset:0 0 auto 0;height:4px;
       background:var(--accent-gradient);opacity:.9;pointer-events:none}
+    .settings-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px;margin-bottom:22px}
+    .settings-tile{display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:start;
+      padding:18px;border-radius:19px;cursor:pointer;font:inherit;color:var(--text);
+      border:1px solid color-mix(in srgb,var(--accent) 14%,var(--border));
+      background:linear-gradient(165deg,color-mix(in srgb,var(--surface) 92%,transparent),
+        color-mix(in srgb,var(--accent) 6%,var(--surface-2)));
+      box-shadow:0 10px 26px color-mix(in srgb,var(--accent) 8%,rgba(20,18,60,.07));
+      transition:transform .18s,box-shadow .18s,border-color .18s}
+    .settings-tile:hover{transform:translateY(-3px);
+      box-shadow:0 16px 34px color-mix(in srgb,var(--accent) 16%,rgba(20,18,60,.1))}
+    .settings-tile.active{border-color:var(--accent);
+      background:linear-gradient(165deg,var(--accent-soft),color-mix(in srgb,var(--accent) 12%,var(--surface)))}
+    .tile-icon{display:grid;place-items:center;width:48px;height:48px;border-radius:15px;color:#fff;
+      background:var(--accent-gradient);box-shadow:0 10px 22px color-mix(in srgb,var(--accent) 38%,transparent)}
+    .tile-title{font-weight:900;font-size:15.5px}
+    .tile-desc{font-size:12.5px;color:var(--muted);line-height:1.7}
     .settings-tabs{display:flex;gap:6px;flex-wrap:wrap;padding:6px;margin-bottom:22px;
       border:1px solid color-mix(in srgb,var(--accent) 16%,var(--border));border-radius:18px;
       background:linear-gradient(160deg,color-mix(in srgb,var(--surface-2) 88%,transparent),

@@ -227,3 +227,91 @@ table.tbl tbody tr:hover{background:color-mix(in srgb,var(--accent) 8%,transpare
   .tab-btn{white-space:nowrap}
   .btn{padding:10px 14px}
 }
+
+/* ---------- LMP unification layer (heavy audit) ---------- */
+/* Stat cards: exactly like dashboard summary boxes, never an orphan card.
+   5 cards -> one row on wide screens; 3+2 symmetric (6-col spans) on
+   medium; 2+2+full on small tablets; single column on phones. */
+.stat-grid{display:grid;gap:16px;grid-template-columns:repeat(5,minmax(0,1fr))}
+@media (max-width:1500px){
+  .stat-grid{grid-template-columns:repeat(6,minmax(0,1fr))}
+  .stat-grid>*{grid-column:span 2}
+  .stat-grid>*:nth-child(4),.stat-grid>*:nth-child(5){grid-column:span 3}
+  .stat-grid>*:only-child{grid-column:1/-1}
+}
+@media (max-width:900px){
+  .stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .stat-grid>*{grid-column:auto}
+  .stat-grid>*:last-child:nth-child(odd){grid-column:1/-1}
+}
+@media (max-width:560px){
+  .stat-grid{grid-template-columns:minmax(0,1fr)}
+  .stat-grid>*{grid-column:auto !important}
+}
+.stat-card{
+  border-radius:22px;padding:20px;overflow:hidden;isolation:isolate;
+  border:1px solid color-mix(in srgb,var(--accent) 14%,var(--border));
+  box-shadow:0 16px 38px color-mix(in srgb,var(--accent) 12%,rgba(20,18,60,.10)),inset 0 1px 0 color-mix(in srgb,#fff 45%,transparent);
+}
+.stat-card::after{inset-inline-end:-46px;top:-46px;width:140px;height:140px;opacity:.20;z-index:-1}
+.stat-card:nth-child(5n+1){background:linear-gradient(135deg,color-mix(in srgb,#6D5DF6 26%,var(--surface)),color-mix(in srgb,#C1165E 16%,var(--surface)))}
+.stat-card:nth-child(5n+2){background:linear-gradient(135deg,color-mix(in srgb,#0284C7 26%,var(--surface)),color-mix(in srgb,#2563EB 16%,var(--surface)))}
+.stat-card:nth-child(5n+3){background:linear-gradient(135deg,color-mix(in srgb,#16A34A 26%,var(--surface)),color-mix(in srgb,#0D9488 16%,var(--surface)))}
+.stat-card:nth-child(5n+4){background:linear-gradient(135deg,color-mix(in srgb,#F43F5E 26%,var(--surface)),color-mix(in srgb,#DB2777 16%,var(--surface)))}
+.stat-card:nth-child(5n+5){background:linear-gradient(135deg,color-mix(in srgb,#D97706 26%,var(--surface)),color-mix(in srgb,#EA580C 16%,var(--surface)))}
+.stat-card .head-icon{width:44px !important;height:44px !important;border-radius:16px !important;
+  box-shadow:0 10px 22px color-mix(in srgb,var(--accent) 38%,transparent),inset 0 1px 0 rgba(255,255,255,.45)}
+.stat-card .value{font-size:26px;font-weight:900;line-height:1.25;margin:10px 0 2px;overflow-wrap:anywhere}
+.stat-card .muted{font-weight:700}
+.stat-deco{position:absolute;inset-inline-end:-6px;bottom:-10px;opacity:.13;pointer-events:none;z-index:-1}
+
+/* Page rhythm + typography, identical on every page */
+.page{padding:26px 28px 34px}
+.page-head{margin-bottom:22px;gap:16px}
+.page-head h1{font-size:27px;letter-spacing:-.2px;line-height:1.25}
+.card{border-radius:22px;padding:22px}
+.card h2,.card h3{letter-spacing:-.1px}
+.toolbar{gap:12px;margin-bottom:18px}
+.toolbar .input{min-height:46px}
+.btn{min-height:42px}
+.btn-sm{min-height:36px}
+.icon-btn{min-height:40px}
+.input,select.input,textarea.input{min-height:46px}
+textarea.input{min-height:110px;line-height:1.8}
+.field{gap:7px}
+.field label{font-size:13px}
+.form-grid{gap:16px 18px}
+table.tbl th,table.tbl td{padding:14px 16px}
+table.tbl tbody tr:nth-child(even){background:color-mix(in srgb,var(--accent) 3%,transparent)}
+table.tbl tbody tr:hover{background:color-mix(in srgb,var(--accent) 9%,transparent)}
+.badge{padding:5px 12px;white-space:nowrap}
+.ops{gap:7px;flex-wrap:nowrap}
+@media (max-width:900px){.ops{flex-wrap:wrap}}
+.tabs{border-radius:18px}
+.tab-btn{padding:11px 18px}
+.empty{padding:48px 22px;font-weight:600}
+.pager{padding:16px}
+.progress{height:11px}
+.chart-box{height:360px}
+.dialog{border-radius:24px}
+.toast{border-radius:16px;box-shadow:0 18px 44px rgba(10,8,40,.30)}
+
+/* No horizontal overflow anywhere, phones included */
+.page,.card,.table-wrap,.toolbar,.form-grid,.stat-grid{min-width:0;max-width:100%}
+img,svg,canvas{max-width:100%}
+.mono{overflow-wrap:anywhere}
+@media (max-width:700px){
+  .page{padding:16px 14px 26px}
+  .page-head{gap:12px;margin-bottom:18px}
+  .page-head h1{font-size:22px}
+  .head-icon{width:46px;height:46px;border-radius:15px}
+  .card{padding:17px;border-radius:19px}
+  .stat-card{padding:18px}
+  .stat-card .value{font-size:23px}
+  .toolbar{flex-direction:column;align-items:stretch}
+  .toolbar .input,.toolbar select.input{width:100%;flex:none}
+  .toolbar .btn{justify-content:center}
+  .page-head .btn{flex:1 1 auto;justify-content:center}
+  .chart-box{height:285px}
+  .tabs{max-width:100%}
+}

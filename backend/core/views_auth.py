@@ -198,6 +198,8 @@ class GoogleLoginView(APIView):
     def post(self, request):
         credential = request.data.get("credential", "")
         settings = SystemSettings.load()
+        if not settings.google_login_enabled or not settings.google_client_id:
+            return error_response(request, "google_not_configured", 403)
         try:
             url = "https://oauth2.googleapis.com/tokeninfo?id_token=" + urllib.parse.quote(credential)
             with urllib.request.urlopen(url, timeout=10) as resp:
@@ -223,6 +225,8 @@ class TelegramLoginView(APIView):
         data = dict(request.data or {})
         received = str(data.pop("hash", ""))
         settings = SystemSettings.load()
+        if not settings.telegram_login_enabled:
+            return error_response(request, "telegram_not_configured", 403)
         bot_token = decrypt(settings.telegram_bot_token_enc)
         if not bot_token:
             return error_response(request, "telegram_not_configured", 403)
@@ -372,6 +376,9 @@ class SettingsView(APIView):
             "google_site_key": settings.google_site_key,
             "has_google_secret": bool(settings.google_secret_enc),
             "google_client_id": settings.google_client_id,
+            "google_login_enabled": settings.google_login_enabled,
+            "telegram_bot_username": settings.telegram_bot_username,
+            "telegram_login_enabled": settings.telegram_login_enabled,
             "has_telegram_bot_token": bool(settings.telegram_bot_token_enc),
             "sms_provider": settings.sms_provider,
             "sms_username": settings.sms_username,
@@ -393,7 +400,8 @@ class SettingsView(APIView):
             data = self._data(settings)
             return Response({k: data[k] for k in (
                 "captcha_google_enabled", "captcha_custom_enabled", "google_site_key",
-                "google_client_id", "language", "panel_name_fa", "panel_name_en")})
+                "google_client_id", "google_login_enabled", "telegram_bot_username",
+                "telegram_login_enabled", "language", "panel_name_fa", "panel_name_en")})
         if not StaffPermission().has_permission(request, self):
             return error_response(request, "permission_denied", status.HTTP_403_FORBIDDEN)
         return Response(self._data(settings))
@@ -412,7 +420,8 @@ class SettingsView(APIView):
         if "language" in request.data and request.data["language"] not in LANGUAGE_CODES:
             return error_response(request, "language_unsupported", status.HTTP_400_BAD_REQUEST, field="language")
         plain = ["captcha_google_enabled", "captcha_custom_enabled", "google_site_key",
-                 "google_client_id", "sms_provider", "sms_username", "sms_sender",
+                 "google_client_id", "google_login_enabled", "telegram_bot_username",
+                 "telegram_login_enabled", "sms_provider", "sms_username", "sms_sender",
                  "sms_template", "language", "panel_name_fa", "panel_name_en"]
         for field in plain:
             if field in request.data:
