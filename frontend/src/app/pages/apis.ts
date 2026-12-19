@@ -1,0 +1,668 @@
+import { Component, OnInit, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { Api, ApiError, Paged, Toasts } from '../core/api';
+import { I18n } from '../core/i18n';
+import { Icon } from '../shared/icon';
+import { DatePicker } from '../shared/date-picker';
+import { ConfirmDelete, Modal, Pager } from '../shared/ui';
+
+interface ApiRole { id: number; name: string; permissions: string[] }
+interface ApiKey {
+  id: number; name: string; key: string; status: 'forever' | 'expires';
+  expires_at: string | null; role: number; role_name?: string; last_used_at: string | null;
+}
+
+export const API_PERMISSIONS: { code: string; fa: string; en: string }[] = [
+  { code: 'customers.read', fa: 'مشاهده مشتریان', en: 'Read customers' },
+  { code: 'customers.write', fa: 'ایجاد و ویرایش مشتریان', en: 'Create and edit customers' },
+  { code: 'services.read', fa: 'مشاهده سرویس‌ها', en: 'Read services' },
+  { code: 'services.write', fa: 'ایجاد و ویرایش سرویس‌ها', en: 'Create and edit services' },
+  { code: 'services.add_traffic', fa: 'افزودن ترافیک به سرویس', en: 'Add traffic to a service' },
+  { code: 'traffic.read', fa: 'مشاهده ترافیک', en: 'Read traffic' },
+  { code: 'charts.read', fa: 'مشاهده داده نمودارها', en: 'Read chart data' },
+  { code: 'purchases.read', fa: 'مشاهده خریدهای ترافیک', en: 'Read traffic purchases' },
+];
+
+function copyText(text: string, toasts: Toasts, i18n: I18n): void {
+  void navigator.clipboard.writeText(text).then(
+    () => toasts.ok(i18n.t('کپی شد.', 'Copied.')),
+    () => toasts.err(i18n.t('کپی انجام نشد.', 'Copy failed.')),
+  );
+}
+
+@Component({
+  selector: 'app-api-keys-page', standalone: true,
+  imports: [FormsModule, Icon, Modal, ConfirmDelete, Pager, DatePicker],
+  template: `
+  <section class="page">
+    <div class="page-head">
+      <span class="head-icon"><app-icon name="api-keys" [size]="26" /></span>
+      <div style="flex:1;min-width:160px">
+        <h1>{{ i18n.d('apiKeys') }}</h1>
+        <p class="muted">{{ i18n.t('کلید وب‌سرویس به‌صورت توکن Bearer در هدر Authorization ارسال می‌شود.', 'The web-service key is sent as a Bearer token in the Authorization header.') }}</p>
+      </div>
+      <button type="button" class="btn btn-primary" (click)="openAdd()"><app-icon name="plus" [size]="18" />{{ i18n.d('add') }}</button>
+    </div>
+
+    <div class="card">
+      <div class="toolbar">
+        <input class="input" [placeholder]="i18n.d('search')" [value]="search"
+               (input)="search = $any($event.target).value; page = 1; load()">
+        <select class="input" [value]="statusFilter" (change)="statusFilter = $any($event.target).value; page = 1; load()"
+                [attr.aria-label]="i18n.t('وضعیت', 'Status')">
+          <option value="">{{ i18n.t('همه وضعیت‌ها', 'All statuses') }}</option>
+          <option value="forever">{{ i18n.t('جاودانه', 'Forever') }}</option>
+          <option value="expires">{{ i18n.t('دارای تاریخ انقضا', 'Has expiry date') }}</option>
+        </select>
+        <select class="input" [value]="roleFilter" (change)="roleFilter = $any($event.target).value; page = 1; load()"
+                [attr.aria-label]="i18n.t('نقش وب‌سرویس', 'Web service role')">
+          <option value="">{{ i18n.t('همه نقش‌ها', 'All roles') }}</option>
+          @for (r of roles(); track r.id) { <option [value]="r.id">{{ r.name }}</option> }
+        </select>
+      </div>
+
+      @if (loading()) { <p class="empty">{{ i18n.d('loading') }}</p> }
+      @else if (!rows().length) { <p class="empty">{{ i18n.d('noData') }}</p> }
+      @else {
+        <div class="table-wrap"><table class="tbl">
+          <thead><tr>
+            <th>{{ i18n.t('نام کلید', 'Key name') }}</th>
+            <th>{{ i18n.t('کلید وب‌سرویس', 'Web service key') }}</th>
+            <th>{{ i18n.t('وضعیت', 'Status') }}</th>
+            <th>{{ i18n.t('نقش وب‌سرویس', 'Web service role') }}</th>
+            <th>{{ i18n.t('آخرین استفاده', 'Last used') }}</th>
+            <th>{{ i18n.d('operations') }}</th>
+          </tr></thead>
+          <tbody>
+            @for (row of rows(); track row.id) {
+              <tr>
+                <td class="mono" dir="ltr">{{ row.name }}</td>
+                <td>
+                  <span style="display:inline-flex;align-items:center;gap:6px;max-width:100%">
+                    <span class="mono" dir="ltr" style="word-break:break-all">{{ row.key }}</span>
+                    <button type="button" class="btn btn-sm icon-btn" (click)="copy(row.key)"
+                            [attr.aria-label]="i18n.t('کپی کلید', 'Copy key')"><app-icon name="copy" [size]="16" /></button>
+                  </span>
+                </td>
+                <td>
+                  @if (row.status === 'forever') { <span class="badge ok">{{ i18n.t('جاودانه', 'Forever') }}</span> }
+                  @else {
+                    <span class="badge warn">{{ i18n.t('دارای تاریخ انقضا', 'Expires') }}</span>
+                    <div class="muted">{{ i18n.date(row.expires_at) }}</div>
+                  }
+                </td>
+                <td>{{ row.role_name || roleName(row.role) }}</td>
+                <td>{{ i18n.date(row.last_used_at) }}</td>
+                <td><div class="ops">
+                  <button type="button" class="btn btn-sm icon-btn" (click)="openEdit(row)"
+                          [attr.aria-label]="i18n.d('edit')"><app-icon name="edit" [size]="17" /></button>
+                  <button type="button" class="btn btn-sm icon-btn" (click)="deleting.set(row)"
+                          [attr.aria-label]="i18n.d('remove')"><app-icon name="trash" [size]="17" /></button>
+                </div></td>
+              </tr>
+            }
+          </tbody>
+        </table></div>
+        <app-pager [page]="page" [count]="count()" [pageSize]="pageSize" (pageChange)="page = $event; load()" />
+      }
+    </div>
+
+    <app-modal [open]="formOpen()" [title]="editing() ? i18n.t('ویرایش کلید', 'Edit key') : i18n.t('افزودن کلید', 'Add key')"
+               (close)="formOpen.set(false)">
+      <form (ngSubmit)="save()">
+        <div class="form-grid">
+          <div class="field">
+            <label>{{ i18n.t('نام کلید (انگلیسی)', 'Key name (English)') }}</label>
+            <input class="input" dir="ltr" [(ngModel)]="form.name" name="name" required
+                   pattern="[A-Za-z0-9 _\\-]+" [class.invalid]="!!errors()['name']" autocomplete="off">
+            @if (errors()['name']) { <span class="field-error">{{ errors()['name'][0] }}</span> }
+          </div>
+          <div class="field">
+            <label>{{ i18n.t('نقش وب‌سرویس', 'Web service role') }}</label>
+            <select class="input" [(ngModel)]="form.role" name="role" required [class.invalid]="!!errors()['role']">
+              <option [ngValue]="null">{{ i18n.t('انتخاب کنید', 'Select') }}</option>
+              @for (r of roles(); track r.id) { <option [ngValue]="r.id">{{ r.name }}</option> }
+            </select>
+            @if (errors()['role']) { <span class="field-error">{{ errors()['role'][0] }}</span> }
+          </div>
+          <div class="field">
+            <label>{{ i18n.t('تاریخ انقضا (اختیاری؛ خالی یعنی جاودانه)', 'Expiry date (optional; empty means forever)') }}</label>
+            <app-date-picker [value]="form.expires_at" [invalid]="!!errors()['expires_at']"
+                             (valueChange)="form.expires_at = $event"></app-date-picker>
+            @if (errors()['expires_at']) { <span class="field-error">{{ errors()['expires_at'][0] }}</span> }
+          </div>
+        </div>
+        <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:20px;flex-wrap:wrap">
+          <button type="button" class="btn" (click)="formOpen.set(false)">{{ i18n.d('cancel') }}</button>
+          <button type="submit" class="btn btn-primary" [disabled]="busy() || !form.name.trim() || form.role === null">
+            <app-icon name="check" [size]="18" />{{ i18n.d('save') }}
+          </button>
+        </div>
+      </form>
+    </app-modal>
+
+    <app-confirm-delete [open]="!!deleting()" [expected]="deleting()?.name ?? ''" [busy]="busy()"
+                        (close)="deleting.set(null)" (confirm)="remove()" />
+  </section>`,
+})
+export class ApiKeysPage implements OnInit {
+  i18n = inject(I18n);
+  private api = inject(Api);
+  private toasts = inject(Toasts);
+  rows = signal<ApiKey[]>([]);
+  roles = signal<ApiRole[]>([]);
+  count = signal(0);
+  loading = signal(true);
+  busy = signal(false);
+  formOpen = signal(false);
+  editing = signal<ApiKey | null>(null);
+  deleting = signal<ApiKey | null>(null);
+  errors = signal<Record<string, string[]>>({});
+  search = ''; statusFilter = ''; roleFilter = '';
+  page = 1; pageSize = 20;
+  form: { name: string; role: number | null; expires_at: string } = { name: '', role: null, expires_at: '' };
+
+  ngOnInit(): void {
+    this.api.get<Paged<ApiRole>>('api-roles/', { page_size: 200 }).subscribe({
+      next: (r) => this.roles.set(r.results), error: () => undefined,
+    });
+    this.load();
+  }
+
+  load(): void {
+    this.loading.set(true);
+    this.api.get<Paged<ApiKey>>('api-keys/', {
+      search: this.search, status: this.statusFilter, role: this.roleFilter,
+      page: this.page, page_size: this.pageSize,
+    }).subscribe({
+      next: (r) => { this.rows.set(r.results); this.count.set(r.count); this.loading.set(false); },
+      error: () => this.loading.set(false),
+    });
+  }
+
+  roleName(id: number): string { return this.roles().find((r) => r.id === id)?.name ?? '—'; }
+  copy(key: string): void { copyText(key, this.toasts, this.i18n); }
+
+  openAdd(): void {
+    this.editing.set(null); this.errors.set({});
+    this.form = { name: '', role: null, expires_at: '' };
+    this.formOpen.set(true);
+  }
+
+  openEdit(row: ApiKey): void {
+    this.editing.set(row); this.errors.set({});
+    this.form = {
+      name: row.name, role: row.role,
+      expires_at: row.expires_at ? row.expires_at.slice(0, 10) : '',
+    };
+    this.formOpen.set(true);
+  }
+
+  save(): void {
+    if (this.busy() || this.form.role === null) return;
+    this.busy.set(true); this.errors.set({});
+    const body: Record<string, unknown> = { name: this.form.name.trim(), role: this.form.role };
+    if (this.form.expires_at) body['expires_at'] = new Date(`${this.form.expires_at}T23:59:59`).toISOString();
+    else if (this.editing()) body['expires_at'] = null;
+    const req = this.editing()
+      ? this.api.patch<ApiKey>(`api-keys/${this.editing()!.id}/`, body)
+      : this.api.post<ApiKey>('api-keys/', body);
+    req.subscribe({
+      next: () => {
+        this.busy.set(false); this.formOpen.set(false);
+        this.toasts.ok(this.i18n.t('ذخیره شد.', 'Saved.')); this.load();
+      },
+      error: (e: ApiError) => { this.busy.set(false); this.errors.set(e.fields ?? {}); },
+    });
+  }
+
+  remove(): void {
+    const row = this.deleting();
+    if (!row || this.busy()) return;
+    this.busy.set(true);
+    this.api.delete(`api-keys/${row.id}/`, { confirm_name: row.name }).subscribe({
+      next: () => {
+        this.busy.set(false); this.deleting.set(null);
+        this.toasts.ok(this.i18n.t('حذف شد.', 'Deleted.')); this.load();
+      },
+      error: () => this.busy.set(false),
+    });
+  }
+}
+
+@Component({
+  selector: 'app-api-roles-page', standalone: true,
+  imports: [FormsModule, Icon, Modal, ConfirmDelete, Pager],
+  template: `
+  <section class="page">
+    <div class="page-head">
+      <span class="head-icon"><app-icon name="api-roles" [size]="26" /></span>
+      <div style="flex:1;min-width:160px"><h1>{{ i18n.d('apiRoles') }}</h1></div>
+      <button type="button" class="btn btn-primary" (click)="openAdd()"><app-icon name="plus" [size]="18" />{{ i18n.d('add') }}</button>
+    </div>
+    <div class="card">
+      <div class="toolbar">
+        <input class="input" [placeholder]="i18n.d('search')" [value]="search"
+               (input)="search = $any($event.target).value; page = 1; load()">
+        <select class="input" [value]="permFilter" (change)="permFilter = $any($event.target).value; page = 1; load()"
+                [attr.aria-label]="i18n.t('دسترسی', 'Permission')">
+          <option value="">{{ i18n.t('همه دسترسی‌ها', 'All permissions') }}</option>
+          @for (p of permissions; track p.code) { <option [value]="p.code">{{ i18n.t(p.fa, p.en) }}</option> }
+        </select>
+      </div>
+      @if (loading()) { <p class="empty">{{ i18n.d('loading') }}</p> }
+      @else if (!rows().length) { <p class="empty">{{ i18n.d('noData') }}</p> }
+      @else {
+        <div class="table-wrap"><table class="tbl">
+          <thead><tr>
+            <th>{{ i18n.t('نام نقش', 'Role name') }}</th>
+            <th>{{ i18n.t('دسترسی‌ها', 'Permissions') }}</th>
+            <th>{{ i18n.d('operations') }}</th>
+          </tr></thead>
+          <tbody>
+            @for (row of rows(); track row.id) {
+              <tr>
+                <td>{{ row.name }}</td>
+                <td><div style="display:flex;gap:6px;flex-wrap:wrap">
+                  @for (code of row.permissions; track code) {
+                    <span class="badge">{{ permLabel(code) }}</span>
+                  } @empty { <span class="muted">—</span> }
+                </div></td>
+                <td><div class="ops">
+                  <button type="button" class="btn btn-sm icon-btn" (click)="openEdit(row)"
+                          [attr.aria-label]="i18n.d('edit')"><app-icon name="edit" [size]="17" /></button>
+                  <button type="button" class="btn btn-sm icon-btn" (click)="deleting.set(row)"
+                          [attr.aria-label]="i18n.d('remove')"><app-icon name="trash" [size]="17" /></button>
+                </div></td>
+              </tr>
+            }
+          </tbody>
+        </table></div>
+        <app-pager [page]="page" [count]="count()" [pageSize]="pageSize" (pageChange)="page = $event; load()" />
+      }
+    </div>
+
+    <app-modal [open]="formOpen()" [title]="editing() ? i18n.t('ویرایش نقش وب‌سرویس', 'Edit web service role') : i18n.t('افزودن نقش وب‌سرویس', 'Add web service role')"
+               (close)="formOpen.set(false)">
+      <form (ngSubmit)="save()">
+        <div class="field">
+          <label>{{ i18n.t('نام نقش', 'Role name') }}</label>
+          <input class="input" [(ngModel)]="form.name" name="name" required
+                 [class.invalid]="!!errors()['name']" autocomplete="off">
+          @if (errors()['name']) { <span class="field-error">{{ errors()['name'][0] }}</span> }
+        </div>
+        <div class="field" style="margin-top:16px">
+          <label>{{ i18n.t('دسترسی‌ها', 'Permissions') }}</label>
+          <div style="display:grid;gap:10px">
+            @for (p of permissions; track p.code) {
+              <label class="check">
+                <input type="checkbox" [checked]="form.permissions.includes(p.code)"
+                       (change)="toggle(p.code, $any($event.target).checked)">
+                <span>{{ i18n.t(p.fa, p.en) }} <span class="muted mono" dir="ltr">({{ p.code }})</span></span>
+              </label>
+            }
+          </div>
+          @if (errors()['permissions']) { <span class="field-error">{{ errors()['permissions'][0] }}</span> }
+        </div>
+        <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:20px;flex-wrap:wrap">
+          <button type="button" class="btn" (click)="formOpen.set(false)">{{ i18n.d('cancel') }}</button>
+          <button type="submit" class="btn btn-primary" [disabled]="busy() || !form.name.trim()">
+            <app-icon name="check" [size]="18" />{{ i18n.d('save') }}
+          </button>
+        </div>
+      </form>
+    </app-modal>
+
+    <app-confirm-delete [open]="!!deleting()" [expected]="deleting()?.name ?? ''" [busy]="busy()"
+                        (close)="deleting.set(null)" (confirm)="remove()" />
+  </section>`,
+})
+export class ApiRolesPage implements OnInit {
+  i18n = inject(I18n);
+  private api = inject(Api);
+  private toasts = inject(Toasts);
+  readonly permissions = API_PERMISSIONS;
+  rows = signal<ApiRole[]>([]);
+  count = signal(0);
+  loading = signal(true);
+  busy = signal(false);
+  formOpen = signal(false);
+  editing = signal<ApiRole | null>(null);
+  deleting = signal<ApiRole | null>(null);
+  errors = signal<Record<string, string[]>>({});
+  search = ''; permFilter = '';
+  page = 1; pageSize = 20;
+  form: { name: string; permissions: string[] } = { name: '', permissions: [] };
+
+  ngOnInit(): void { this.load(); }
+
+  load(): void {
+    this.loading.set(true);
+    this.api.get<Paged<ApiRole>>('api-roles/', {
+      search: this.search, permission: this.permFilter, page: this.page, page_size: this.pageSize,
+    }).subscribe({
+      next: (r) => { this.rows.set(r.results); this.count.set(r.count); this.loading.set(false); },
+      error: () => this.loading.set(false),
+    });
+  }
+
+  permLabel(code: string): string {
+    const p = API_PERMISSIONS.find((x) => x.code === code);
+    return p ? this.i18n.t(p.fa, p.en) : code;
+  }
+
+  toggle(code: string, on: boolean): void {
+    this.form.permissions = on
+      ? [...this.form.permissions, code]
+      : this.form.permissions.filter((c) => c !== code);
+  }
+
+  openAdd(): void {
+    this.editing.set(null); this.errors.set({});
+    this.form = { name: '', permissions: [] };
+    this.formOpen.set(true);
+  }
+
+  openEdit(row: ApiRole): void {
+    this.editing.set(row); this.errors.set({});
+    this.form = { name: row.name, permissions: [...row.permissions] };
+    this.formOpen.set(true);
+  }
+
+  save(): void {
+    if (this.busy()) return;
+    this.busy.set(true); this.errors.set({});
+    const body = { name: this.form.name.trim(), permissions: this.form.permissions };
+    const req = this.editing()
+      ? this.api.patch<ApiRole>(`api-roles/${this.editing()!.id}/`, body)
+      : this.api.post<ApiRole>('api-roles/', body);
+    req.subscribe({
+      next: () => {
+        this.busy.set(false); this.formOpen.set(false);
+        this.toasts.ok(this.i18n.t('ذخیره شد.', 'Saved.')); this.load();
+      },
+      error: (e: ApiError) => { this.busy.set(false); this.errors.set(e.fields ?? {}); },
+    });
+  }
+
+  remove(): void {
+    const row = this.deleting();
+    if (!row || this.busy()) return;
+    this.busy.set(true);
+    this.api.delete(`api-roles/${row.id}/`, { confirm_name: row.name }).subscribe({
+      next: () => {
+        this.busy.set(false); this.deleting.set(null);
+        this.toasts.ok(this.i18n.t('حذف شد.', 'Deleted.')); this.load();
+      },
+      error: () => this.busy.set(false),
+    });
+  }
+}
+
+/* ------------------------------ API docs ------------------------------ */
+
+interface Endpoint {
+  id: string; method: 'GET' | 'POST' | 'PATCH'; path: string; permission: string;
+  titleFa: string; titleEn: string; descFa: string; descEn: string;
+  request: Record<string, unknown> | null; response: unknown;
+}
+
+const BASE = 'https://panel.example.com/api/public/v1/';
+const TOKEN = 'YOUR_TOKEN';
+
+const ENDPOINTS: Endpoint[] = [
+  {
+    id: 'create-customer', method: 'POST', path: 'customers/', permission: 'customers.write',
+    titleFa: 'ایجاد مشتری', titleEn: 'Create customer',
+    descFa: 'یک مشتری جدید از راه دور ایجاد می‌کند. شناسه مشتری توسط شما تعیین می‌شود و باید یکتا باشد.',
+    descEn: 'Creates a new customer remotely. The customer code is chosen by you and must be unique.',
+    request: { customer_code: 'CUST-1001', full_name: 'Ali Rezaei', company_name: '', email: 'ali@example.com', phone: '09120000000' },
+    response: { id: 1, customer_code: 'CUST-1001', full_name: 'Ali Rezaei', company_name: '', email: 'ali@example.com', phone: '09120000000' },
+  },
+  {
+    id: 'list-customers', method: 'GET', path: 'customers/?search=&page=1&page_size=20', permission: 'customers.read',
+    titleFa: 'لیست مشتریان', titleEn: 'List customers',
+    descFa: 'لیست مشتریان با جستجو و صفحه‌بندی. پارامترهای search و page و page_size و ordering پشتیبانی می‌شوند.',
+    descEn: 'Lists customers with search and pagination. Supports search, page, page_size and ordering parameters.',
+    request: null,
+    response: { count: 1, next: null, previous: null, results: [{ id: 1, customer_code: 'CUST-1001', full_name: 'Ali Rezaei', company_name: '', email: 'ali@example.com', phone: '09120000000' }] },
+  },
+  {
+    id: 'edit-customer', method: 'PATCH', path: 'customers/CUST-1001/', permission: 'customers.write',
+    titleFa: 'ویرایش مشتری', titleEn: 'Edit customer',
+    descFa: 'اطلاعات مشتری را با شناسه مشتری ویرایش می‌کند. فقط فیلدهای ارسالی تغییر می‌کنند.',
+    descEn: 'Edits a customer by customer code. Only the fields you send are changed.',
+    request: { full_name: 'Ali Rezaei', email: 'ali.new@example.com', phone: '09120000000' },
+    response: { id: 1, customer_code: 'CUST-1001', full_name: 'Ali Rezaei', company_name: '', email: 'ali.new@example.com', phone: '09120000000' },
+  },
+  {
+    id: 'create-service', method: 'POST', path: 'services/', permission: 'services.write',
+    titleFa: 'ایجاد سرویس', titleEn: 'Create service',
+    descFa: 'سرویس جدید ایجاد می‌کند و عملیات ایجاد اولیه روی دستگاه اجرا می‌شود. نام سرور اختصاصی حتماً انگلیسی است؛ حجم ترافیک ماهیانه بر حسب بایت است.',
+    descEn: 'Creates a new service and runs the initial operation on the device. The dedicated server name must be English; monthly traffic is in bytes.',
+    request: {
+      service_code: 'SRV-2001', server_name: 'server-01', customer_code: 'CUST-1001',
+      ip_addresses: '192.168.1.10/24', interface_type: 'Port-channel', interface_name: '2.1351',
+      bandwidth_mbps: 1000, monthly_traffic_bytes: 1099511627776, traffic_calc: 'both',
+      device: 1, monitor: 1, reset_monthly: true,
+    },
+    response: {
+      id: 1, service_code: 'SRV-2001', server_name: 'server-01', status: 'active',
+      used_bytes: 0, remaining_bytes: 1099511627776, percent_used: 0,
+    },
+  },
+  {
+    id: 'list-services', method: 'GET', path: 'services/?search=&page=1&page_size=20', permission: 'services.read',
+    titleFa: 'لیست سرویس‌ها', titleEn: 'List services',
+    descFa: 'لیست سرویس‌ها با جستجو و صفحه‌بندی و فیلترهای متنوع.',
+    descEn: 'Lists services with search, pagination and filters.',
+    request: null,
+    response: { count: 1, next: null, previous: null, results: [{ id: 1, service_code: 'SRV-2001', server_name: 'server-01', status: 'active', used_bytes: 0, remaining_bytes: 1099511627776, percent_used: 0 }] },
+  },
+  {
+    id: 'edit-service', method: 'PATCH', path: 'services/SRV-2001/', permission: 'services.write',
+    titleFa: 'ویرایش سرویس', titleEn: 'Edit service',
+    descFa: 'سرویس را با شناسه سرویس ویرایش می‌کند. فقط فیلدهای ارسالی تغییر می‌کنند.',
+    descEn: 'Edits a service by service code. Only the fields you send are changed.',
+    request: { bandwidth_mbps: 2000, monthly_traffic_bytes: 2199023255552, reset_monthly: true },
+    response: { id: 1, service_code: 'SRV-2001', server_name: 'server-01', bandwidth_mbps: 2000, status: 'active' },
+  },
+  {
+    id: 'add-traffic', method: 'POST', path: 'services/SRV-2001/add-traffic/', permission: 'services.add_traffic',
+    titleFa: 'افزودن ترافیک به سرویس', titleEn: 'Add traffic to service',
+    descFa: 'حجم ارسالی (بر حسب بایت) به ترافیک سرویس اضافه می‌شود. هر فراخوانی یک خرید جدید ثبت می‌کند.',
+    descEn: 'Adds the given volume (in bytes) to the service traffic. Every call records a new purchase.',
+    request: { bytes: 107374182400 },
+    response: { id: 1, service_code: 'SRV-2001', bytes: 107374182400, source: 'api', created_at: '2026-12-19T08:00:00Z', applied_at: '2026-12-19T08:00:01Z' },
+  },
+  {
+    id: 'charts', method: 'GET', path: 'charts/?service=SRV-2001&range=30d', permission: 'charts.read',
+    titleFa: 'داده نمودارها', titleEn: 'Chart data',
+    descFa: 'داده نمودار ترافیک برای یک سرویس یا مشتری در بازه زمانی (24h یا 7d یا 30d یا month).',
+    descEn: 'Traffic chart data for a service or customer over a time range (24h, 7d, 30d or month).',
+    request: null,
+    response: { labels: ['2026-12-18', '2026-12-19'], series: [{ name: 'download', data: [1073741824, 2147483648] }, { name: 'upload', data: [536870912, 1073741824] }] },
+  },
+  {
+    id: 'purchases', method: 'GET', path: 'purchases/?service=SRV-2001', permission: 'purchases.read',
+    titleFa: 'خریدهای ترافیک', titleEn: 'Traffic purchases',
+    descFa: 'ترافیک‌های خریداری‌شده هر سرویس یا هر مشتری به‌صورت جدا، با فیلتر service و customer.',
+    descEn: 'Purchased traffic per service or per customer, filtered by service and customer.',
+    request: null,
+    response: { count: 1, next: null, previous: null, results: [{ id: 1, service_code: 'SRV-2001', server_name: 'server-01', bytes: 107374182400, source: 'api', created_at: '2026-12-19T08:00:00Z', applied_at: '2026-12-19T08:00:01Z' }] },
+  },
+];
+
+const LANGS = ['cURL', 'Python', 'PHP', 'JavaScript', 'Node.js', 'Java', 'C#', 'Go', 'Ruby', 'Rust', 'Swift', 'Kotlin'];
+
+function jsonText(v: unknown): string { return JSON.stringify(v, null, 2); }
+
+function phpValue(v: unknown, indent = 1): string {
+  const pad = '    '.repeat(indent);
+  if (v === null) return 'null';
+  if (typeof v === 'boolean') return v ? 'true' : 'false';
+  if (typeof v === 'number') return String(v);
+  if (typeof v === 'string') return `'${v.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+  if (Array.isArray(v)) return `[${v.map((x) => phpValue(x, indent)).join(', ')}]`;
+  const entries = Object.entries(v as Record<string, unknown>);
+  return `[\n${entries.map(([k, val]) => `${pad}'${k}' => ${phpValue(val, indent + 1)},`).join('\n')}\n${'    '.repeat(indent - 1)}]`;
+}
+
+function pyValue(v: unknown): string {
+  return jsonText(v).replace(/: true/g, ': True').replace(/: false/g, ': False').replace(/: null/g, ': None');
+}
+
+function sample(lang: string, ep: Endpoint): string {
+  const url = BASE + ep.path;
+  const body = ep.request;
+  const json = body ? jsonText(body) : '';
+  const auth = `Authorization: Bearer ${TOKEN}`;
+  switch (lang) {
+    case 'cURL':
+      return body
+        ? `curl -X ${ep.method} "${url}" \\\n  -H "${auth}" \\\n  -H "Content-Type: application/json" \\\n  -d '${JSON.stringify(body)}'`
+        : `curl -X ${ep.method} "${url}" \\\n  -H "${auth}"`;
+    case 'Python':
+      return body
+        ? `import requests\n\nresponse = requests.${ep.method.toLowerCase()}(\n    "${url}",\n    headers={"Authorization": "Bearer ${TOKEN}"},\n    json=${pyValue(body).replace(/\n/g, '\n    ')},\n)\nprint(response.status_code)\nprint(response.json())`
+        : `import requests\n\nresponse = requests.get(\n    "${url}",\n    headers={"Authorization": "Bearer ${TOKEN}"},\n)\nprint(response.status_code)\nprint(response.json())`;
+    case 'PHP':
+      return `<?php\n$ch = curl_init("${url}");\ncurl_setopt_array($ch, [\n    CURLOPT_RETURNTRANSFER => true,\n    CURLOPT_CUSTOMREQUEST => "${ep.method}",\n    CURLOPT_HTTPHEADER => [\n        "${auth}",\n        "Content-Type: application/json",\n    ],${body ? `\n    CURLOPT_POSTFIELDS => json_encode(${phpValue(body)}),` : ''}\n]);\n$response = curl_exec($ch);\ncurl_close($ch);\necho $response;`;
+    case 'JavaScript':
+      return body
+        ? `const response = await fetch("${url}", {\n  method: "${ep.method}",\n  headers: {\n    "Authorization": "Bearer ${TOKEN}",\n    "Content-Type": "application/json",\n  },\n  body: JSON.stringify(${json.replace(/\n/g, '\n  ')}),\n});\nconst data = await response.json();\nconsole.log(data);`
+        : `const response = await fetch("${url}", {\n  method: "${ep.method}",\n  headers: { "Authorization": "Bearer ${TOKEN}" },\n});\nconst data = await response.json();\nconsole.log(data);`;
+    case 'Node.js':
+      return body
+        ? `const response = await fetch("${url}", {\n  method: "${ep.method}",\n  headers: {\n    "Authorization": "Bearer ${TOKEN}",\n    "Content-Type": "application/json",\n  },\n  body: JSON.stringify(${json.replace(/\n/g, '\n  ')}),\n});\nconsole.log(response.status);\nconsole.log(await response.json());`
+        : `const response = await fetch("${url}", {\n  headers: { "Authorization": "Bearer ${TOKEN}" },\n});\nconsole.log(response.status);\nconsole.log(await response.json());`;
+    case 'Java':
+      return `import java.net.URI;\nimport java.net.http.*;\n\nvar client = HttpClient.newHttpClient();\nvar request = HttpRequest.newBuilder()\n    .uri(URI.create("${url}"))\n    .header("Authorization", "Bearer ${TOKEN}")${body ? `\n    .header("Content-Type", "application/json")\n    .method("${ep.method}", HttpRequest.BodyPublishers.ofString("""\n${json}\n"""))` : '\n    .GET()'}\n    .build();\nvar response = client.send(request, HttpResponse.BodyHandlers.ofString());\nSystem.out.println(response.statusCode());\nSystem.out.println(response.body());`;
+    case 'C#':
+      return `using System.Net.Http.Headers;\nusing System.Text;\n\nusing var client = new HttpClient();\nclient.DefaultRequestHeaders.Authorization =\n    new AuthenticationHeaderValue("Bearer", "${TOKEN}");\n${body
+        ? `var content = new StringContent("""\n${json}\n""", Encoding.UTF8, "application/json");\nvar response = await client.SendAsync(\n    new HttpRequestMessage(new HttpMethod("${ep.method}"), "${url}") { Content = content });`
+        : `var response = await client.GetAsync("${url}");`}\nConsole.WriteLine((int)response.StatusCode);\nConsole.WriteLine(await response.Content.ReadAsStringAsync());`;
+    case 'Go':
+      return `package main\n\nimport (\n\t"fmt"\n\t"io"\n\t"net/http"\n${body ? '\t"strings"\n' : ''})\n\nfunc main() {\n${body ? `\tbody := strings.NewReader(\`${json}\`)\n\treq, _ := http.NewRequest("${ep.method}", "${url}", body)` : `\treq, _ := http.NewRequest("${ep.method}", "${url}", nil)`}\n\treq.Header.Set("Authorization", "Bearer ${TOKEN}")${body ? '\n\treq.Header.Set("Content-Type", "application/json")' : ''}\n\tresp, err := http.DefaultClient.Do(req)\n\tif err != nil { panic(err) }\n\tdefer resp.Body.Close()\n\tdata, _ := io.ReadAll(resp.Body)\n\tfmt.Println(resp.Status)\n\tfmt.Println(string(data))\n}`;
+    case 'Ruby':
+      return `require "net/http"\nrequire "json"\n\nuri = URI("${url}")\nrequest = Net::HTTP::${ep.method === 'GET' ? 'Get' : ep.method === 'POST' ? 'Post' : 'Patch'}.new(uri)\nrequest["Authorization"] = "Bearer ${TOKEN}"${body ? `\nrequest["Content-Type"] = "application/json"\nrequest.body = JSON.generate(${pyValue(body).replace(/\n/g, '\n  ')})` : ''}\nresponse = Net::HTTP.start(uri.hostname, uri.port, use_ssl: true) { |http| http.request(request) }\nputs response.code\nputs response.body`;
+    case 'Rust':
+      return `#[tokio::main]\nasync fn main() -> Result<(), reqwest::Error> {\n    let client = reqwest::Client::new();\n    let response = client\n        .${ep.method.toLowerCase()}("${url}")\n        .header("Authorization", "Bearer ${TOKEN}")${body ? `\n        .json(&serde_json::json!(${json.replace(/\n/g, '\n            ')}))` : ''}\n        .send()\n        .await?;\n    println!("{}", response.status());\n    println!("{}", response.text().await?);\n    Ok(())\n}`;
+    case 'Swift':
+      return `import Foundation\n\nvar request = URLRequest(url: URL(string: "${url}")!)\nrequest.httpMethod = "${ep.method}"\nrequest.setValue("Bearer ${TOKEN}", forHTTPHeaderField: "Authorization")${body ? `\nrequest.setValue("application/json", forHTTPHeaderField: "Content-Type")\nrequest.httpBody = """\n${json}\n""".data(using: .utf8)` : ''}\nlet (data, response) = try await URLSession.shared.data(for: request)\nprint((response as? HTTPURLResponse)?.statusCode ?? 0)\nprint(String(data: data, encoding: .utf8) ?? "")`;
+    case 'Kotlin':
+      return `import okhttp3.*\nimport okhttp3.MediaType.Companion.toMediaType\nimport okhttp3.RequestBody.Companion.toRequestBody\n\nval client = OkHttpClient()\n${body ? `val body = """\n${json}\n""".trimIndent().toRequestBody("application/json".toMediaType())\n` : ''}val request = Request.Builder()\n    .url("${url}")\n    .header("Authorization", "Bearer ${TOKEN}")\n    .method("${ep.method}", ${body ? 'body' : 'null'})\n    .build()\nclient.newCall(request).execute().use { response ->\n    println(response.code)\n    println(response.body?.string())\n}`;
+    default:
+      return `curl -X ${ep.method} "${url}" -H "${auth}"`;
+  }
+}
+
+@Component({
+  selector: 'app-api-docs-page', standalone: true,
+  imports: [FormsModule, Icon],
+  template: `
+  <section class="page">
+    <div class="page-head">
+      <span class="head-icon"><app-icon name="api-docs" [size]="26" /></span>
+      <div style="flex:1;min-width:160px">
+        <h1>{{ i18n.d('apiDocs') }}</h1>
+        <p class="muted">{{ i18n.t('مستندات کامل وب‌سرویس عمومی FlowDS با نمونه کد به زبان‌های مختلف.', 'Complete FlowDS public web-service documentation with code samples in many languages.') }}</p>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn" (click)="downloadPdf('fa')"><app-icon name="pdf" [size]="18" />{{ i18n.t('دانلود PDF فارسی', 'Download Persian PDF') }}</button>
+        <button type="button" class="btn" (click)="downloadPdf('en')"><app-icon name="pdf" [size]="18" />{{ i18n.t('دانلود PDF انگلیسی', 'Download English PDF') }}</button>
+        <button type="button" class="btn btn-primary" (click)="downloadPostman()"><app-icon name="postman" [size]="18" />{{ i18n.t('دانلود فایل Postman', 'Download Postman file') }}</button>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:16px">
+      <h2 style="margin-top:0;display:flex;gap:8px;align-items:center"><app-icon name="shield" [size]="22" />{{ i18n.t('احراز هویت', 'Authentication') }}</h2>
+      <p>{{ i18n.t('همه درخواست‌ها به وب‌سرویس عمومی باید توکن را به‌صورت Bearer در هدر Authorization بفرستند. توکن همان کلیدی است که در صفحه مدیریت کلیدها ساخته می‌شود و دسترسی آن با نقش وب‌سرویس مشخص می‌شود. توکن را هرگز در آدرس (URL) نفرستید و آن را در لاگ‌ها ثبت نکنید.', 'Every request to the public web service must send the token as a Bearer token in the Authorization header. The token is the key created on the Key Management page, and its access is defined by the web-service role. Never send the token in the URL and never write it to logs.') }}</p>
+      <p class="muted">{{ i18n.t('آدرس پایه:', 'Base URL:') }} <span class="mono" dir="ltr">{{ baseUrl() }}</span></p>
+      <div style="position:relative">
+        <pre class="terminal" dir="ltr" style="overflow:auto;margin:0">Authorization: Bearer &lt;token&gt;</pre>
+        <button type="button" class="btn btn-sm icon-btn" style="position:absolute;inset-inline-end:8px;top:8px"
+                (click)="copy('Authorization: Bearer <token>')" [attr.aria-label]="i18n.t('کپی', 'Copy')"><app-icon name="copy" [size]="16" /></button>
+      </div>
+      <p class="muted" style="margin-bottom:0">{{ i18n.t('پاسخ خطا به شکل {detail, fields} برمی‌گردد و لیست‌ها صفحه‌بندی‌شده‌اند: {count, next, previous, results}.', 'Errors are returned as {detail, fields} and lists are paginated: {count, next, previous, results}.') }}</p>
+    </div>
+
+    <div class="card" style="margin-bottom:16px">
+      <div class="toolbar" style="margin-bottom:0">
+        <span style="font-weight:800">{{ i18n.t('زبان نمونه کد:', 'Sample language:') }}</span>
+        <select class="input" style="flex:0 1 220px" [value]="lang()" (change)="lang.set($any($event.target).value)">
+          @for (l of langs; track l) { <option [value]="l">{{ l }}</option> }
+        </select>
+      </div>
+      <div class="tabs" style="margin:14px 0 0">
+        @for (l of langs; track l) {
+          <button type="button" class="tab-btn" [class.active]="lang() === l" (click)="lang.set(l)">{{ l }}</button>
+        }
+      </div>
+    </div>
+
+    @for (ep of endpoints; track ep.id) {
+      <article class="card" style="margin-bottom:16px" [id]="'ep-' + ep.id">
+        <h2 style="margin-top:0">{{ i18n.t(ep.titleFa, ep.titleEn) }}</h2>
+        <p style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <span class="badge" [class.ok]="ep.method === 'GET'" [class.warn]="ep.method === 'PATCH'">{{ ep.method }}</span>
+          <span class="mono" dir="ltr" style="word-break:break-all">/api/public/v1/{{ ep.path }}</span>
+          <span class="badge"><app-icon name="lock" [size]="14" /> <span class="mono" dir="ltr">{{ ep.permission }}</span></span>
+        </p>
+        <p>{{ i18n.t(ep.descFa, ep.descEn) }}</p>
+
+        @if (ep.request) {
+          <h3>{{ i18n.t('نمونه درخواست', 'Request sample') }}</h3>
+          <div style="position:relative">
+            <pre class="terminal" dir="ltr" style="overflow:auto;margin:0">{{ json(ep.request) }}</pre>
+            <button type="button" class="btn btn-sm icon-btn" style="position:absolute;inset-inline-end:8px;top:8px"
+                    (click)="copy(json(ep.request))" [attr.aria-label]="i18n.t('کپی', 'Copy')"><app-icon name="copy" [size]="16" /></button>
+          </div>
+        }
+        <h3>{{ i18n.t('نمونه پاسخ', 'Response sample') }}</h3>
+        <div style="position:relative">
+          <pre class="terminal" dir="ltr" style="overflow:auto;margin:0">{{ json(ep.response) }}</pre>
+          <button type="button" class="btn btn-sm icon-btn" style="position:absolute;inset-inline-end:8px;top:8px"
+                  (click)="copy(json(ep.response))" [attr.aria-label]="i18n.t('کپی', 'Copy')"><app-icon name="copy" [size]="16" /></button>
+        </div>
+        <h3>{{ i18n.t('نمونه کد', 'Code sample') }} — {{ lang() }}</h3>
+        <div style="position:relative">
+          <pre class="terminal" dir="ltr" style="overflow:auto;margin:0">{{ code(ep) }}</pre>
+          <button type="button" class="btn btn-sm icon-btn" style="position:absolute;inset-inline-end:8px;top:8px"
+                  (click)="copy(code(ep))" [attr.aria-label]="i18n.t('کپی', 'Copy')"><app-icon name="copy" [size]="16" /></button>
+        </div>
+      </article>
+    }
+  </section>`,
+})
+export class ApiDocsPage implements OnInit {
+  i18n = inject(I18n);
+  private api = inject(Api);
+  private toasts = inject(Toasts);
+  readonly endpoints = ENDPOINTS;
+  readonly langs = LANGS;
+  lang = signal('cURL');
+  baseUrl = signal('/api/public/v1/');
+
+  ngOnInit(): void {
+    // Structured docs from the backend when available; built-in contract docs otherwise.
+    this.api.get<Record<string, unknown>>('api-docs/', {}, false).subscribe({
+      next: (r) => {
+        const base = r?.['base_url'] ?? r?.['baseUrl'];
+        if (typeof base === 'string' && base) this.baseUrl.set(base);
+      },
+      error: () => undefined,
+    });
+  }
+
+  json(v: unknown): string { return jsonText(v); }
+  code(ep: Endpoint): string { return sample(this.lang(), ep); }
+  copy(text: string): void { copyText(text, this.toasts, this.i18n); }
+
+  downloadPdf(lang: 'fa' | 'en'): void {
+    this.api.download('reports/api-docs/', { format: 'pdf', lang }, `FlowDS-api-docs-${lang}.pdf`);
+  }
+  downloadPostman(): void {
+    this.api.download('api-docs/postman/', {}, 'FlowDS.postman_collection.json');
+  }
+}

@@ -1,0 +1,532 @@
+import hashlib
+from unittest.mock import patch
+
+import pyotp
+from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.test import TestCase, override_settings
+from rest_framework.test import APIClient
+
+from core.crypto import encrypt
+from core.models import (ApiKey, ApiRole, Customer, Device, DeviceOperations, Monitor, Service,
+                         Shell, StaffProfile, StaffRole, TrafficPurchase)
+from core.shellrules import render_shell, validate_shell
+from core.sshutil import parse_show_version
+
+User = get_user_model()
+SHOW_VERSION = """Cisco IOS Software, C7600 Software (c7600s72033-advipservicesk9-mz), Version 15.2(4)S7, RELEASE SOFTWARE
+Router1 uptime is 10 weeks
+cisco CISCO7606 (RSP720) processor
+Model number: CISCO7606
+"""
+
+
+@override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
+class FlowDSTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.admin = User.objects.create_superuser("admin", "a@example.com", "password123")
+        self.client = APIClient()
+        self.client.force_authenticate(self.admin)
+        self.device = Device.objects.create(name="core1", ip="10.0.0.1", username="u",
+                                            password_enc=encrypt("secret"))
+        self.monitor = Monitor.objects.create(device_name="Cisco7606", nfsen_ip="10.0.0.2",
+                                              api_key_enc=encrypt("k"))
+        self.customer = Customer.objects.create(customer_code="C1", full_name="Ali",
+                                                email="ali@example.com", phone="09120000000")
+
+    def make_service(self, **kw):
+        defaults = dict(service_code="S1", server_name="srv-1", ip_addresses="192.168.1.1/24, 192.168.2.1/24",
+                        interface_type="Port-channel", interface_name="2.1351", bandwidth_mbps=100,
+                        monthly_traffic_bytes=1000, traffic_calc="both", device=self.device,
+                        monitor=self.monitor, customer=self.customer)
+        defaults.update(kw)
+        return Service.objects.create(**defaults)
+
+    # auth
+    def test_login_and_me(self):
+        c = APIClient()
+        r = c.post("/api/v1/auth/login/", {"username": "admin", "password": "password123"}, format="json")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("access", r.data)
+        r = self.client.get("/api/v1/auth/me/")
+        self.assertEqual(r.data["username"], "admin")
+
+    def test_login_2fa_flow(self):
+        profile, _ = StaffProfile.objects.get_or_create(user=self.admin)
+        secret = pyotp.random_base32()
+        profile.totp_secret_enc = encrypt(secret)
+        profile.totp_enabled = True
+        profile.save()
+        c = APIClient()
+        r = c.post("/api/v1/auth/login/", {"username": "admin", "password": "password123"}, format="json")
+        self.assertTrue(r.data["requires_2fa"])
+        code = pyotp.TOTP(secret).now()
+        r = c.post("/api/v1/auth/login/2fa/", {"challenge": r.data["challenge"], "code": code}, format="json")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("access", r.data)
+
+    def test_phone_otp_login(self):
+        profile, _ = StaffProfile.objects.get_or_create(user=self.admin)
+        profile.phone = "09121111111"
+        profile.save()
+        with patch("core.views_auth.send_sms") as sms:
+            r = APIClient().post("/api/v1/auth/login/phone/request/", {"phone": "09121111111"}, format="json")
+            self.assertEqual(r.status_code, 200)
+            code = sms.call_args[0][1].split(": ")[-1]
+        r = APIClient().post("/api/v1/auth/login/phone/verify/",
+                             {"phone": "09121111111", "code": code}, format="json")
+        self.assertEqual(r.status_code, 200)
+
+    def test_staff_permission_denied(self):
+        role = StaffRole.objects.create(name="viewer", permissions=["dashboard.view"])
+        user = User.objects.create_user("staff1", password="password123")
+        profile, _ = StaffProfile.objects.get_or_create(user=user)
+        profile.roles.add(role)
+        c = APIClient()
+        c.force_authenticate(user)
+        self.assertEqual(c.get("/api/v1/devices/").status_code, 403)
+        self.assertEqual(c.get("/api/v1/dashboard/").status_code, 200)
+
+    # shell rules
+    def test_shell_validation(self):
+        self.assertTrue(validate_shell("interface %interface_mode%\ndescription %description%\nno shutdown")["ok"] is False)
+        self.assertTrue(validate_shell("interface Port-channel2.1351\ndescription srv-1\nbandwidth 100000")["ok"])
+        for bad in ["reload\nexit", "shutdown\nexit", "ip route 0.0.0.0 0.0.0.0 10.0.0.1\nexit",
+                    "interface x", "توضیحات\nexit", "configure terminal\nexit"]:
+            self.assertFalse(validate_shell(bad)["ok"], bad)
+
+    def test_render_secondary(self):
+        service = self.make_service()
+        lines = render_shell("interface %interface_mode%\nip address %ipaddress%\ndescription %description%",
+                             service=service)
+        self.assertEqual(lines[0], "interface Port-channel2.1351")
+        self.assertEqual(lines[1], "ip address 192.168.1.1/24")
+        self.assertEqual(lines[2], "ip address 192.168.2.1/24 secondary")
+        self.assertEqual(lines[3], "description srv-1")
+
+    def test_show_version_parse(self):
+        parsed = parse_show_version(SHOW_VERSION)
+        self.assertEqual(parsed["hostname"], "Router1")
+        self.assertEqual(parsed["model"], "CISCO7606")
+        self.assertEqual(parsed["os_version"], "15.2(4)S7")
+
+    @patch("core.views_main.sshutil.test_and_show_version")
+    def test_device_create_parses(self, mock_test):
+        mock_test.return_value = {"ok": True, "output": SHOW_VERSION, "error": "",
+                                  "model": "CISCO7606", "hostname": "Router1", "os_version": "15.2(4)S7"}
+        r = self.client.post("/api/v1/devices/", {"name": "core2", "ip": "10.0.0.9", "ssh_port": 22,
+                                                  "username": "u", "password": "p"}, format="json")
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(r.data["hostname"], "Router1")
+        self.assertNotIn("password", r.data)
+        self.assertTrue(r.data["has_password"])
+
+    def test_device_delete_confirm(self):
+        r = self.client.delete(f"/api/v1/devices/{self.device.id}/", {"confirm_name": "wrong"}, format="json")
+        self.assertEqual(r.status_code, 400)
+        r = self.client.delete(f"/api/v1/devices/{self.device.id}/", {"confirm_name": "core1"}, format="json")
+        self.assertEqual(r.status_code, 204)
+
+    def test_terminal_blocked(self):
+        r = self.client.post(f"/api/v1/devices/{self.device.id}/terminal/",
+                             {"command": "reload"}, format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertTrue(r.data["blocked"])
+
+    # monitors
+    @patch("core.views_main.nfsen.test_monitor")
+    def test_monitor_field_error(self, mock_test):
+        mock_test.return_value = (False, {"api_key": ["bad key"]}, "bad key")
+        r = self.client.post("/api/v1/monitors/", {"device_name": "Cisco7606", "nfsen_ip": "10.0.0.2",
+                                                   "api_key": "wrong", "collect_interval_minutes": 5},
+                             format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("api_key", r.data["fields"])
+
+    @patch("core.views_main.nfsen.test_monitor")
+    def test_monitor_create_ok(self, mock_test):
+        mock_test.return_value = (True, {}, "ok")
+        r = self.client.post("/api/v1/monitors/", {"device_name": "Cisco7606", "nfsen_domain": "nfsen.example.com",
+                                                   "api_key": "k", "collect_interval_minutes": 5},
+                             format="json")
+        self.assertEqual(r.status_code, 201)
+        self.assertNotIn("api_key", r.data)
+
+    # services
+    @patch("core.common.sshutil.run_commands")
+    def test_service_create_initial_op_and_add_traffic(self, mock_run):
+        mock_run.return_value = (True, "login\ncommands\nexit\n", "")
+        shell = Shell.objects.create(device=self.device, name="initial",
+                                     body="interface %interface_mode%\ndescription %description%")
+        DeviceOperations.objects.create(device=self.device, initial_shell=shell)
+        r = self.client.post("/api/v1/services/", {
+            "service_code": "S9", "server_name": "srv-9", "ip_addresses": "192.168.1.1/24",
+            "interface_type": "Port-channel", "interface_name": "2.1351", "bandwidth_mbps": 100,
+            "monthly_traffic_bytes": 1000, "traffic_calc": "both", "device": self.device.id,
+            "monitor": self.monitor.id, "customer": self.customer.id, "reset_monthly": True}, format="json")
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(r.data["initial_execution"]["status"], "success")
+        self.assertEqual(r.data["bandwidth_display"], "100m")
+        sid = r.data["id"]
+        r = self.client.post(f"/api/v1/services/{sid}/add-traffic/", {"bytes": 500}, format="json")
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(TrafficPurchase.objects.count(), 1)
+        service = Service.objects.get(pk=sid)
+        self.assertEqual(service.total_bytes, 1500)
+
+    def test_service_validation(self):
+        r = self.client.post("/api/v1/services/", {
+            "service_code": "Sx", "server_name": "سرور", "ip_addresses": "",
+            "interface_type": "Port-channel", "interface_name": "abc", "bandwidth_mbps": 100,
+            "monthly_traffic_bytes": 1, "traffic_calc": "both", "device": self.device.id,
+            "monitor": self.monitor.id}, format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("server_name", r.data["fields"])
+
+    # public API Bearer
+    def _api_key(self, permissions):
+        role = ApiRole.objects.create(name="r" + str(len(permissions)) + permissions[0],
+                                      permissions=permissions)
+        raw = "flowds_testtoken123"
+        ApiKey.objects.create(name="key1", role=role,
+                              key_hash=hashlib.sha256(raw.encode()).hexdigest(),
+                              key_enc=encrypt(raw))
+        return raw
+
+    def test_public_bearer_allow_and_deny(self):
+        raw = self._api_key(["customers.read"])
+        c = APIClient()
+        r = c.get("/api/public/v1/customers/", HTTP_AUTHORIZATION=f"Bearer {raw}")
+        self.assertEqual(r.status_code, 200)
+        r = c.post("/api/public/v1/customers/", {"customer_code": "C2", "full_name": "X"}, format="json",
+                   HTTP_AUTHORIZATION=f"Bearer {raw}")
+        self.assertEqual(r.status_code, 403)
+        r = c.get("/api/public/v1/customers/", HTTP_X_API_KEY=raw)
+        self.assertIn(r.status_code, (401, 403))
+
+    def test_public_add_traffic_purchase(self):
+        service = self.make_service()
+        raw = self._api_key(["services.add_traffic"])
+        r = APIClient().post(f"/api/public/v1/services/{service.service_code}/add-traffic/",
+                             {"bytes": 250}, format="json", HTTP_AUTHORIZATION=f"Bearer {raw}")
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(r.data["source"], "api")
+        service.refresh_from_db()
+        self.assertEqual(service.extra_traffic_bytes, 250)
+
+    # reports / stats / docs
+    def test_reports_and_stats(self):
+        self.make_service(used_bytes=400)
+        for fmt in ("xlsx", "txt", "pdf"):
+            for lang in ("fa", "en"):
+                r = self.client.get(f"/api/v1/reports/customers/?format={fmt}&lang={lang}")
+                self.assertEqual(r.status_code, 200, (fmt, lang))
+                self.assertTrue(len(r.content) > 100)
+                r = self.client.get(f"/api/v1/reports/services/?format={fmt}&lang={lang}")
+                self.assertEqual(r.status_code, 200, (fmt, lang))
+        r = self.client.get("/api/v1/stats/cards/")
+        self.assertEqual(r.data["top_consumer"]["name"], "srv-1")
+        r = self.client.get("/api/v1/stats/charts/?kind=total&range=30d")
+        self.assertIn("series", r.data)
+        r = self.client.get("/api/v1/api-docs/")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("Bearer", str(r.data))
+        r = self.client.get("/api/v1/api-docs/postman/")
+        self.assertEqual(r.status_code, 200)
+        r = self.client.get("/api/v1/reports/api-docs/?format=pdf&lang=fa")
+        self.assertEqual(r.status_code, 200)
+
+    # traffic units: GB working unit, MB display under 1 GB
+    @patch("core.common.sshutil.run_commands")
+    def test_service_monthly_traffic_gb_input_and_display(self, mock_run):
+        mock_run.return_value = (True, "login\nexit\n", "")
+        gb = 1024 ** 3
+        r = self.client.post("/api/v1/services/", {
+            "service_code": "SG", "server_name": "srv-g", "ip_addresses": "192.168.1.1/24",
+            "interface_type": "vlan", "interface_name": "10", "bandwidth_mbps": 100,
+            "monthly_traffic_gb": 1.5, "traffic_calc": "both", "device": self.device.id,
+            "monitor": self.monitor.id, "customer": self.customer.id}, format="json")
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(r.data["monthly_traffic_bytes"], int(1.5 * gb))
+        self.assertEqual(r.data["monthly_traffic_gb"], 1.5)
+        self.assertEqual(r.data["monthly_display"], {"value": 1.5, "unit": "GB"})
+        self.assertEqual(r.data["used_display"], {"value": 0.0, "unit": "MB"})
+        # under 1 GB usage -> MB; over -> GB
+        service = Service.objects.get(service_code="SG")
+        service.used_bytes = 512 * 1024 ** 2
+        service.save(update_fields=["used_bytes"])
+        r = self.client.get(f"/api/v1/services/{service.id}/")
+        self.assertEqual(r.data["used_gb"], 0.5)
+        self.assertEqual(r.data["used_display"], {"value": 512.0, "unit": "MB"})
+        self.assertEqual(r.data["remaining_display"], {"value": 1.0, "unit": "GB"})
+        # fractional GB via PATCH, invalid GB rejected
+        r = self.client.patch(f"/api/v1/services/{service.id}/",
+                              {"monthly_traffic_gb": 0.25}, format="json")
+        self.assertEqual(r.data["monthly_display"], {"value": 256.0, "unit": "MB"})
+        r = self.client.patch(f"/api/v1/services/{service.id}/",
+                              {"monthly_traffic_gb": -1}, format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("monthly_traffic_gb", r.data["fields"])
+
+    def test_add_traffic_gb_staff_and_public(self):
+        gb = 1024 ** 3
+        service = self.make_service()
+        r = self.client.post(f"/api/v1/services/{service.id}/add-traffic/",
+                             {"gb": 0.5}, format="json")
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(r.data["bytes"], gb // 2)
+        self.assertEqual(r.data["gb"], 0.5)
+        self.assertEqual(r.data["display"], {"value": 512.0, "unit": "MB"})
+        raw = self._api_key(["services.add_traffic"])
+        r = APIClient().post(f"/api/public/v1/services/{service.service_code}/add-traffic/",
+                             {"gb": 2}, format="json", HTTP_AUTHORIZATION=f"Bearer {raw}")
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(r.data["gb"], 2.0)
+        self.assertEqual(r.data["display"], {"value": 2.0, "unit": "GB"})
+        service.refresh_from_db()
+        self.assertEqual(service.extra_traffic_bytes, gb // 2 + 2 * gb)
+        r = self.client.post(f"/api/v1/services/{service.id}/add-traffic/",
+                             {"gb": 0}, format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("gb", r.data["fields"])
+
+    def test_stats_and_report_gb(self):
+        gb = 1024 ** 3
+        self.make_service(monthly_traffic_bytes=2 * gb, used_bytes=gb // 2)
+        r = self.client.get("/api/v1/stats/cards/")
+        self.assertEqual(r.data["top_consumer"]["gb"], 0.5)
+        self.assertEqual(r.data["top_consumer"]["display"], {"value": 512.0, "unit": "MB"})
+        r = self.client.get("/api/v1/stats/charts/?kind=total&range=7d")
+        series = r.data["series"][0]
+        self.assertIn("data_gb", series)
+        self.assertIn(series["unit"], ("GB", "MB"))
+        self.assertIn("display_data", series)
+        r = self.client.get("/api/v1/reports/services/?format=txt&lang=en")
+        text = r.content.decode("utf-8")
+        self.assertIn("GB/MB", text)
+        self.assertIn("2 GB", text)
+        self.assertIn("512 MB", text)
+        r = self.client.get("/api/v1/reports/services/?format=txt&lang=fa")
+        text = r.content.decode("utf-8")
+        self.assertIn("گیگابایت", text)
+        self.assertIn("مگابایت", text)
+
+    def test_settings_secrets_write_only(self):
+        r = self.client.patch("/api/v1/settings/", {"sms_provider": "ippanel",
+                                                    "sms_api_key": "topsecret"}, format="json")
+        self.assertEqual(r.status_code, 200)
+        self.assertNotIn("topsecret", str(r.data))
+        self.assertTrue(r.data["has_sms_api_key"])
+
+    # session setting + calendar (2026-12-19 correction)
+    def test_session_hours_validation_and_token_lifetime(self):
+        import jwt as pyjwt
+        r = self.client.patch("/api/v1/settings/", {"session_hours": 0}, format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("session_hours", r.data["fields"])
+        r = self.client.patch("/api/v1/settings/", {"session_hours": 721}, format="json")
+        self.assertEqual(r.status_code, 400)
+        r = self.client.patch("/api/v1/settings/", {"session_hours": "5"}, format="json")
+        self.assertEqual(r.status_code, 400)
+        r = self.client.patch("/api/v1/settings/", {"session_hours": 5}, format="json")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.data["session_hours"], 5)
+        c = APIClient()
+        r = c.post("/api/v1/auth/login/", {"username": "admin", "password": "password123"},
+                   format="json")
+        self.assertEqual(r.status_code, 200)
+        refresh = pyjwt.decode(r.data["refresh"], options={"verify_signature": False})
+        access = pyjwt.decode(r.data["access"], options={"verify_signature": False})
+        self.assertAlmostEqual(refresh["exp"] - refresh["iat"], 5 * 3600, delta=120)
+        self.assertAlmostEqual(access["exp"] - access["iat"], 5 * 3600, delta=120)
+        r2 = c.post("/api/v1/auth/refresh/", {"refresh": r.data["refresh"]}, format="json")
+        self.assertEqual(r2.status_code, 200)
+        access2 = pyjwt.decode(r2.data["access"], options={"verify_signature": False})
+        self.assertAlmostEqual(access2["exp"] - access2["iat"], 5 * 3600, delta=120)
+
+    def test_calendar_month_nowruz_and_convert(self):
+        r = self.client.get("/api/v1/calendar/?year=1405&month=1")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.data["month_name_fa"], "فروردین")
+        self.assertEqual(len(r.data["days"]), 31)
+        first = r.data["days"][0]
+        self.assertEqual(first["jalali"], "1405/01/01")
+        self.assertEqual(first["gregorian"], "2026-03-21")
+        self.assertTrue(any(o["title_en"] == "Nowruz" and o["is_holiday"]
+                            for o in first["occasions"]))
+        r = self.client.get("/api/v1/calendar/convert/?jalali=1405/09/28")
+        self.assertEqual(r.data["gregorian"], "2026-12-19")
+        r = self.client.get("/api/v1/calendar/convert/?gregorian=2026-12-19")
+        self.assertEqual(r.data["jalali"], "1405/09/28")
+        self.assertEqual(self.client.get("/api/v1/calendar/?year=1405&month=13").status_code, 400)
+
+    def test_calendar_events_crud_merge_and_permission(self):
+        r = self.client.post("/api/v1/calendar/events/",
+                             {"title_fa": "جلسه", "title_en": "Meeting",
+                              "jalali_date": "1405/01/05", "is_holiday": False,
+                              "repeat_yearly": True}, format="json")
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual(r.data["jalali_date"], "1405/01/05")
+        self.assertEqual(r.data["date"], "2026-03-25")
+        self.assertEqual(r.data["created_by"], "admin")
+        event_id = r.data["id"]
+        # merged into month grid, also next year (repeat_yearly)
+        for year in (1405, 1406):
+            grid = self.client.get(f"/api/v1/calendar/?year={year}&month=1").data
+            day5 = grid["days"][4]
+            self.assertTrue(any(o.get("custom") and o["event_id"] == event_id
+                                for o in day5["occasions"]))
+        r = self.client.get("/api/v1/calendar/events/?year=1405&month=1&search=Meeting")
+        self.assertEqual(r.data["count"], 1)
+        r = self.client.patch(f"/api/v1/calendar/events/{event_id}/",
+                              {"jalali_date": "1405/02/10"}, format="json")
+        self.assertEqual(r.data["jalali_date"], "1405/02/10")
+        # staff without calendar.write cannot create; without calendar.read cannot list
+        staff = User.objects.create_user("plain", password="password123")
+        StaffProfile.objects.create(user=staff)
+        c = APIClient(); c.force_authenticate(staff)
+        self.assertEqual(c.get("/api/v1/calendar/events/").status_code, 403)
+        self.assertEqual(c.post("/api/v1/calendar/events/",
+                                {"title_fa": "x", "jalali_date": "1405/01/01"},
+                                format="json").status_code, 403)
+        self.assertEqual(self.client.delete(f"/api/v1/calendar/events/{event_id}/").status_code, 204)
+
+    def test_report_dates_shamsi_fa_gregorian_en(self):
+        import datetime as dt
+        from django.utils import timezone as dj_tz
+        self.make_service()
+        # created now (Tehran) -> fa report shows today's Jalali, en shows Gregorian
+        import jdatetime
+        today_g = dj_tz.localtime(dj_tz.now()).date()
+        today_j = jdatetime.date.fromgregorian(date=today_g)
+        jalali_str = f"{today_j.year:04d}/{today_j.month:02d}/{today_j.day:02d}"
+        r = self.client.get("/api/v1/reports/services/?format=txt&lang=fa")
+        self.assertIn(jalali_str, r.content.decode("utf-8"))
+        r = self.client.get("/api/v1/reports/services/?format=txt&lang=en")
+        text = r.content.decode("utf-8")
+        self.assertIn(today_g.isoformat(), text)
+        self.assertNotIn(jalali_str, text)
+        self.assertIsInstance(dt.date.today(), dt.date)
+
+    def test_i18n_languages_and_overrides(self):
+        r = self.client.get("/api/v1/i18n/languages/")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual([item["code"] for item in r.data],
+                         ["fa", "en", "zh", "ja", "ko", "ar", "ru", "fr"])
+        rtl = {item["code"]: item["rtl"] for item in r.data}
+        self.assertTrue(rtl["fa"] and rtl["ar"])
+        self.assertFalse(any(rtl[code] for code in ("en", "zh", "ja", "ko", "ru", "fr")))
+        for item in r.data:
+            self.assertTrue(item["name_native"] and item["name_en"])
+        # upsert, read back, update, delete with null
+        r = self.client.patch("/api/v1/i18n/zh/",
+                              {"overrides": {"menu.dashboard": "仪表盘", "app.title": "FlowDS"}},
+                              format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(r.data["overrides"]["menu.dashboard"], "仪表盘")
+        r = self.client.patch("/api/v1/i18n/zh/",
+                              {"overrides": {"menu.dashboard": "控制台", "app.title": None}},
+                              format="json")
+        self.assertEqual(r.data["overrides"], {"menu.dashboard": "控制台"})
+        r = self.client.get("/api/v1/i18n/zh/")
+        self.assertEqual(r.data, {"language": "zh", "overrides": {"menu.dashboard": "控制台"}})
+        self.assertEqual(self.client.get("/api/v1/i18n/fr/").data["overrides"], {})
+        # invalid language / key / value
+        self.assertEqual(self.client.get("/api/v1/i18n/de/").status_code, 400)
+        self.assertEqual(self.client.patch("/api/v1/i18n/de/",
+                                           {"overrides": {"a": "b"}}, format="json").status_code, 400)
+        self.assertEqual(self.client.patch("/api/v1/i18n/fa/",
+                                           {"overrides": {"bad key!": "x"}}, format="json").status_code, 400)
+        self.assertEqual(self.client.patch("/api/v1/i18n/fa/",
+                                           {"overrides": {"ok.key": "x" * 5001}}, format="json").status_code, 400)
+        self.assertEqual(self.client.patch("/api/v1/i18n/fa/",
+                                           {"overrides": ["nope"]}, format="json").status_code, 400)
+        # any authenticated staff can read; write needs i18n.write
+        staff = User.objects.create_user("plain2", password="password123")
+        StaffProfile.objects.create(user=staff)
+        c = APIClient(); c.force_authenticate(staff)
+        self.assertEqual(c.get("/api/v1/i18n/languages/").status_code, 200)
+        self.assertEqual(c.get("/api/v1/i18n/zh/").status_code, 200)
+        self.assertEqual(c.patch("/api/v1/i18n/zh/", {"overrides": {"a": "b"}},
+                                 format="json").status_code, 403)
+        role = StaffRole.objects.create(name="translator", permissions=["i18n.write"])
+        staff.profile.roles.add(role)
+        self.assertEqual(c.patch("/api/v1/i18n/ja/", {"overrides": {"menu.dashboard": "ダッシュボード"}},
+                                 format="json").status_code, 200)
+        # settings default language accepts the 8, rejects others
+        self.assertEqual(self.client.patch("/api/v1/settings/", {"language": "ko"},
+                                           format="json").data["language"], "ko")
+        self.assertEqual(self.client.patch("/api/v1/settings/", {"language": "de"},
+                                           format="json").status_code, 400)
+
+    def test_error_messages_follow_accept_language(self):
+        from core.messages import MESSAGES
+        anon = APIClient()
+        details = {}
+        for lang in ("fa", "en", "zh", "ar"):
+            r = anon.post("/api/v1/auth/login/",
+                          {"username": "admin", "password": "wrong-password"},
+                          format="json", HTTP_ACCEPT_LANGUAGE=lang)
+            self.assertEqual(r.status_code, 401)
+            self.assertEqual(r.data["code"], "invalid_credentials")
+            self.assertEqual(r.data["detail"], MESSAGES["invalid_credentials"][lang])
+            details[lang] = r.data["detail"]
+        self.assertEqual(len(set(details.values())), 4)  # truly localized
+        # default (no header) is fa; unsupported falls back to fa; q-values honored
+        r = anon.post("/api/v1/auth/login/", {"username": "admin", "password": "x"},
+                      format="json")
+        self.assertEqual(r.data["detail"], MESSAGES["invalid_credentials"]["fa"])
+        r = anon.post("/api/v1/auth/login/", {"username": "admin", "password": "x"},
+                      format="json", HTTP_ACCEPT_LANGUAGE="de-DE,de;q=0.9")
+        self.assertEqual(r.data["detail"], MESSAGES["invalid_credentials"]["fa"])
+        r = anon.post("/api/v1/auth/login/", {"username": "admin", "password": "x"},
+                      format="json", HTTP_ACCEPT_LANGUAGE="fr-CA,fr;q=0.9,en;q=0.8")
+        self.assertEqual(r.data["detail"], MESSAGES["invalid_credentials"]["fr"])
+        # permission denied + not found via exception handler
+        staff = User.objects.create_user("plain3", password="password123")
+        StaffProfile.objects.create(user=staff)
+        c = APIClient(); c.force_authenticate(staff)
+        for lang in ("fa", "en", "zh", "ar"):
+            r = c.get("/api/v1/settings/", HTTP_ACCEPT_LANGUAGE=lang)
+            self.assertEqual((r.status_code, r.data["code"]), (403, "permission_denied"))
+            self.assertEqual(r.data["detail"], MESSAGES["permission_denied"][lang])
+            r = self.client.get("/api/v1/devices/999999/", HTTP_ACCEPT_LANGUAGE=lang)
+            self.assertEqual((r.status_code, r.data["code"]), (404, "not_found"))
+            self.assertEqual(r.data["detail"], MESSAGES["not_found"][lang])
+        # delete-confirm mismatch, field message localized too
+        for lang in ("en", "zh"):
+            r = self.client.delete(f"/api/v1/devices/{self.device.id}/",
+                                   {"confirm_name": "wrong"}, format="json",
+                                   HTTP_ACCEPT_LANGUAGE=lang)
+            self.assertEqual(r.data["code"], "delete_confirm_mismatch")
+            self.assertEqual(r.data["detail"], MESSAGES["delete_confirm_mismatch"][lang])
+            self.assertEqual(r.data["fields"]["confirm_name"],
+                             [MESSAGES["delete_confirm_mismatch"][lang]])
+        # shell forbidden via validate endpoint
+        r = self.client.post(f"/api/v1/devices/{self.device.id}/shells/validate/",
+                             {"body": "interface Port-channel2.1351\nreload"},
+                             format="json", HTTP_ACCEPT_LANGUAGE="ja")
+        self.assertFalse(r.data["ok"])
+        self.assertEqual(r.data["code"], "shell_forbidden")
+        self.assertEqual(r.data["errors"][0]["reason"], MESSAGES["shell_forbidden"]["ja"])
+        # validation error (missing required field) localized
+        r = self.client.post("/api/v1/customers/", {}, format="json",
+                             HTTP_ACCEPT_LANGUAGE="ru")
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.data["code"], "required")
+        self.assertIn(MESSAGES["required"]["ru"], r.data["fields"]["customer_code"])
+
+    @patch("core.views_main.nfsen.test_monitor")
+    def test_monitor_field_error_localized(self, mock_test):
+        from core.messages import MESSAGES
+        mock_test.return_value = (False, {"api_key": ["unauthorized"]}, "unauthorized")
+        r = self.client.post("/api/v1/monitors/",
+                             {"device_name": "Cisco7606", "nfsen_ip": "10.0.0.2",
+                              "api_key": "bad", "collect_interval_minutes": 5},
+                             format="json", HTTP_ACCEPT_LANGUAGE="ko")
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.data["code"], "monitor_connection_failed")
+        self.assertEqual(r.data["detail"], MESSAGES["monitor_connection_failed"]["ko"])
+        self.assertEqual(r.data["fields"]["api_key"],
+                         [MESSAGES["monitor_field_invalid"]["ko"]])

@@ -1,0 +1,29 @@
+[Unit]
+Description=FlowDS web (gunicorn)
+After=network.target mysql.service mysqld.service redis-server.service redis.service
+Wants=network.target
+
+[Service]
+Type=exec
+User=flowds
+Group=flowds
+WorkingDirectory=__APP_DIR__/backend
+EnvironmentFile=/etc/flowds/flowds.env
+Environment=DJANGO_SETTINGS_MODULE=flowds_prod_settings
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=__APP_DIR__/venv/bin/gunicorn config.wsgi:application --bind 127.0.0.1:8001 --workers 3 --threads 2 --timeout 120 --graceful-timeout 30 --keep-alive 5 --no-server-header --access-logfile - --error-logfile -
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=__APP_DIR__ /var/lib/flowds /var/log/flowds
+
+[Install]
+WantedBy=multi-user.target

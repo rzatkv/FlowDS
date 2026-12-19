@@ -1,0 +1,178 @@
+import hashlib
+
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from rest_framework import permissions, status
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from .common import log, run_shell_execution
+from .messages import error_response
+from .models import ApiKey, Customer, Service, TrafficPurchase
+from .pagination import StandardPagination
+from .serializers import CustomerSerializer, ServiceSerializer, TrafficPurchaseSerializer
+from .stats import chart_data
+from .throttling import PublicApiRateThrottle
+from .tasks import jalali_month_start
+from .units import parse_traffic_amount
+
+
+class ApiKeyAuthentication:
+    """Public web-service auth: Authorization: Bearer <token> only."""
+    def authenticate(self, request):
+        header = request.headers.get("Authorization", "")
+        raw = header[7:].strip() if header[:7].lower() == "bearer " else ""
+        if not raw:
+            return None
+        key = ApiKey.objects.select_related("role").filter(
+            key_hash=hashlib.sha256(raw.encode()).hexdigest()).first()
+        if not key:
+            return None
+        if key.expires_at and key.expires_at < timezone.now():
+            return None
+        key.last_used_at = timezone.now()
+        key.save(update_fields=["last_used_at"])
+        request.api_key = key
+        return (key, raw)
+
+    def authenticate_header(self, request):
+        return "Bearer"
+
+
+class PublicView(APIView):
+    authentication_classes = [ApiKeyAuthentication]
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [PublicApiRateThrottle]
+    required_api_permission = None
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        key = getattr(request, "api_key", None)
+        if key is None:
+            from rest_framework.exceptions import AuthenticationFailed
+            raise AuthenticationFailed("کلید وب سرویس نامعتبر است")
+        log("api", key.name, f"{request.method} {request.path}", "", request)
+        code = self.required_api_permission
+        if code and code not in (key.role.permissions or []):
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied("دسترسی این کلید کافی نیست")
+
+    def paginate(self, request, qs, serializer_cls):
+        paginator = StandardPagination()
+        page = paginator.paginate_queryset(qs, request)
+        return paginator.get_paginated_response(serializer_cls(page, many=True).data)
+
+
+class PublicCustomersView(PublicView):
+    def get(self, request):
+        self.required_api_permission = "customers.read"
+        self.initial_permission_check(request)
+        qs = Customer.objects.all().order_by("-created_at")
+        if request.query_params.get("search"):
+            s = request.query_params["search"]
+            qs = qs.filter(full_name__icontains=s) | qs.filter(customer_code__icontains=s)
+        return self.paginate(request, qs, CustomerSerializer)
+
+    def post(self, request):
+        self.required_api_permission = "customers.write"
+        self.initial_permission_check(request)
+        serializer = CustomerSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+    def initial_permission_check(self, request):
+        key = request.api_key
+        if self.required_api_permission not in (key.role.permissions or []):
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied("دسترسی این کلید کافی نیست")
+
+
+class PublicCustomerDetailView(PublicView):
+    required_api_permission = "customers.write"
+
+    def patch(self, request, customer_code):
+        customer = get_object_or_404(Customer, customer_code=customer_code)
+        serializer = CustomerSerializer(customer, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+
+class PublicServicesView(PublicView):
+    def get(self, request):
+        PublicCustomersView.initial_permission_check(
+            type("X", (), {"required_api_permission": "services.read"})(), request)
+        qs = Service.objects.select_related("customer", "device", "monitor").order_by("-created_at")
+        if request.query_params.get("customer"):
+            qs = qs.filter(customer__customer_code=request.query_params["customer"])
+        if request.query_params.get("status"):
+            qs = qs.filter(status=request.query_params["status"])
+        return self.paginate(request, qs, ServiceSerializer)
+
+    def post(self, request):
+        PublicCustomersView.initial_permission_check(
+            type("X", (), {"required_api_permission": "services.write"})(), request)
+        serializer = ServiceSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        service = serializer.save(period_start=jalali_month_start())
+        ops = getattr(service.device, "operations", None)
+        run_shell_execution(service.device, ops.initial_shell if ops else None,
+                            "initial", service=service)
+        return Response(ServiceSerializer(service).data, status=status.HTTP_201_CREATED)
+
+
+class PublicServiceDetailView(PublicView):
+    required_api_permission = "services.write"
+
+    def patch(self, request, service_code):
+        service = get_object_or_404(Service, service_code=service_code)
+        serializer = ServiceSerializer(service, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+
+class PublicAddTrafficView(PublicView):
+    required_api_permission = "services.add_traffic"
+
+    def post(self, request, service_code):
+        service = get_object_or_404(Service, service_code=service_code)
+        amount, error_field = parse_traffic_amount(request.data)
+        if error_field:
+            return error_response(request, "traffic_amount_invalid", 400, field=error_field)
+        purchase = TrafficPurchase.objects.create(
+            service=service, customer=service.customer, bytes=amount,
+            note=str(request.data.get("note", "")), added_by=request.api_key.name,
+            source="api", applied_at=timezone.now())
+        service.extra_traffic_bytes += amount
+        service.save(update_fields=["extra_traffic_bytes", "updated_at"])
+        return Response(TrafficPurchaseSerializer(purchase).data, status=status.HTTP_201_CREATED)
+
+
+class PublicChartsView(PublicView):
+    required_api_permission = "charts.read"
+
+    def get(self, request):
+        p = request.query_params
+        service_id = customer_id = None
+        if p.get("service"):
+            svc = Service.objects.filter(service_code=p["service"]).first()
+            service_id = svc.id if svc else -1
+        if p.get("customer"):
+            cust = Customer.objects.filter(customer_code=p["customer"]).first()
+            customer_id = cust.id if cust else -1
+        return Response(chart_data(kind=p.get("kind", "total"), range_key=p.get("range", "30d"),
+                                   service=service_id, customer=customer_id))
+
+
+class PublicPurchasesView(PublicView):
+    required_api_permission = "purchases.read"
+
+    def get(self, request):
+        qs = TrafficPurchase.objects.select_related("service", "customer").order_by("-created_at")
+        if request.query_params.get("service"):
+            qs = qs.filter(service__service_code=request.query_params["service"])
+        if request.query_params.get("customer"):
+            qs = qs.filter(customer__customer_code=request.query_params["customer"])
+        return self.paginate(request, qs, TrafficPurchaseSerializer)
