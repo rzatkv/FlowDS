@@ -33,20 +33,37 @@ ADMIN_USER="${FLOWDS_ADMIN_USER:-admin}"
 ADMIN_EMAIL="${FLOWDS_ADMIN_EMAIL:-}"
 ADMIN_PASSWORD="${FLOWDS_ADMIN_PASSWORD:-}"
 
-log()  { printf '\033[1;32m[FlowDS]\033[0m %s\n' "$*"; }
-warn() { printf '\033[1;33m[FlowDS] هشدار:\033[0m %s\n' "$*" >&2; }
-die()  { printf '\033[1;31m[FlowDS] خطا:\033[0m %s\n' "$*" >&2; exit 1; }
-trap 'die "نصب در خط ${LINENO} متوقف شد (کد خطا: $?). لاگ بالا علت را نشان می‌دهد."' ERR
+# Terminal UI is English only, virtualizer-installer style: OS info + steps
+# with ticks. Every command's own output (apt/dnf/npm/pip/git/...) goes to
+# the install log, never to the terminal.
+INSTALL_LOG="/var/log/flowds-install.log"
+mkdir -p "$(dirname "${INSTALL_LOG}")" 2>/dev/null || INSTALL_LOG="/tmp/flowds-install.log"
+: >> "${INSTALL_LOG}" 2>/dev/null || INSTALL_LOG="/tmp/flowds-install.log"
+exec 3>&1
+exec >>"${INSTALL_LOG}" 2>&1
+CURRENT_STEP="starting"
+say()  { printf '%s\n' "$*" >&3; }
+step() { CURRENT_STEP="$*"; printf '  [ ] %s ... ' "$*" >&3; }
+tick() { printf '\r  \033[1;32m[\xe2\x9c\x93]\033[0m %s\n' "${CURRENT_STEP}" >&3; }
+log()  { :; }
+warn() { printf '\n  \033[1;33m[!]\033[0m %s\n' "$*" >&3; }
+die()  {
+    printf '\n  \033[1;31m[x]\033[0m %s\n' "$*" >&3
+    printf '  Failed step: %s\n  Full log: %s (last lines below)\n' "${CURRENT_STEP}" "${INSTALL_LOG}" >&3
+    tail -n 25 "${INSTALL_LOG}" >&3 2>/dev/null || true
+    exit 1
+}
+trap 'die "Installation stopped at line ${LINENO} (exit code $?)."' ERR
 
 usage() {
-    cat <<'EOF'
+    cat >&3 <<'EOF'
 FlowDS installer
-  --repair              به‌روزرسانی/تعمیر: کد تازه، وابستگی‌ها، بیلد، migrate، ری‌استارت
-  --domain <domain>     دامنه پنل (برای Nginx و گواهی SSL)
-  --email <email>       ایمیل برای Let's Encrypt و ادمین اولیه
-  --ssl                 گرفتن گواهی رایگان Let's Encrypt (نیازمند --domain و --email)
-  --admin-user <name>   نام کاربری ادمین اولیه (پیش‌فرض: admin)
-  --help                نمایش راهنما
+  --repair              Update/repair: fresh code, dependencies, build, migrate, restart
+  --domain <domain>     Panel domain (for Nginx and the SSL certificate)
+  --email <email>       Email for Let's Encrypt and the initial admin
+  --ssl                 Get a free Let's Encrypt certificate (needs --domain and --email)
+  --admin-user <name>   Initial admin username (default: admin)
+  --help                Show this help
 EOF
 }
 
@@ -58,15 +75,15 @@ while [ $# -gt 0 ]; do
         --ssl) WANT_SSL=1; shift ;;
         --admin-user) ADMIN_USER="${2:-}"; shift 2 ;;
         --help|-h) usage; exit 0 ;;
-        *) die "گزینه ناشناخته: $1 (راهنما: --help)" ;;
+        *) die "Unknown option: $1 (see --help)" ;;
     esac
 done
 
-[ "$(id -u)" -eq 0 ] || die "این نصب‌کننده باید با root اجرا شود: sudo bash install.sh"
-printf '%s' "${ADMIN_USER}" | grep -qE '^[A-Za-z0-9_.-]+$' || die "نام کاربری ادمین فقط می‌تواند حرف/عدد و _ . - داشته باشد."
+[ "$(id -u)" -eq 0 ] || die "This installer must run as root: sudo bash install.sh"
+printf '%s' "${ADMIN_USER}" | grep -qE '^[A-Za-z0-9_.-]+$' || die "Admin username may only contain letters, digits and _ . -"
 
 # ---------------------------------------------------------------- OS detect
-[ -r /etc/os-release ] || die "سیستم‌عامل شناسایی نشد (/etc/os-release نیست)."
+[ -r /etc/os-release ] || die "Operating system not detected (/etc/os-release missing)."
 # shellcheck disable=SC1091
 . /etc/os-release
 OS_ID="${ID:-}"
@@ -76,19 +93,28 @@ case " ${OS_ID} ${OS_LIKE} " in
     *" debian "*|*" ubuntu "*) FAMILY="debian" ;;
     *" rhel "*|*" centos "*|*" fedora "*|*" almalinux "*|*" rocky "*) FAMILY="rhel" ;;
 esac
-[ -n "${FAMILY}" ] || die "سیستم‌عامل پشتیبانی نمی‌شود: ${OS_ID}. فقط Debian/Ubuntu و خانواده RHEL."
-log "سیستم‌عامل: ${PRETTY_NAME:-$OS_ID} (خانواده: ${FAMILY})"
+[ -n "${FAMILY}" ] || die "Unsupported operating system: ${OS_ID}. Only Debian/Ubuntu and the RHEL family."
+say ""
+say "  FlowDS installer"
+say "  ----------------------------------------"
+say "  Operating system : ${PRETTY_NAME:-$OS_ID}"
+say "  Family           : ${FAMILY}"
+say "  Mode             : $([ "${REPAIR}" -eq 1 ] && echo repair || echo install)"
+[ -n "${DOMAIN}" ] && say "  Domain           : ${DOMAIN}"
+say "  Log file         : ${INSTALL_LOG}"
+say ""
+step "Checking operating system"; tick
 
 export DEBIAN_FRONTEND=noninteractive
 pkg_update() {
     if [ "${FAMILY}" = "debian" ]; then
-        apt-get update -y || warn "apt-get update ناموفق بود؛ با کش موجود ادامه می‌دهم."
+        apt-get update -y || warn "apt-get update failed; continuing with the existing cache."
     else
-        dnf makecache -y || warn "dnf makecache ناموفق بود؛ با کش موجود ادامه می‌دهم."
+        dnf makecache -y || warn "dnf makecache failed; continuing with the existing cache."
     fi
 }
 pkg_install() {
-    log "نصب بسته‌ها: $*"
+    log "Installing packages: $*"
     if [ "${FAMILY}" = "debian" ]; then
         apt-get install -y --no-install-recommends "$@"
     else
@@ -100,8 +126,11 @@ version_ge() { # version_ge <have> <want>
     [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" = "$2" ]
 }
 
+step "Updating package lists"
 pkg_update
+tick
 
+step "Installing base packages"
 # ------------------------------------------------------------ base packages
 BASE_PKGS_DEBIAN="ca-certificates curl gnupg git rsync openssl build-essential pkg-config"
 BASE_PKGS_RHEL="ca-certificates curl gnupg2 git rsync openssl gcc gcc-c++ make pkgconf-pkg-config"
@@ -111,8 +140,10 @@ if [ -n "${MISSING}" ] || ! have gcc; then
     # shellcheck disable=SC2086 # package lists are intentionally word-split
     if [ "${FAMILY}" = "debian" ]; then pkg_install ${BASE_PKGS_DEBIAN}; else pkg_install ${BASE_PKGS_RHEL}; fi
 fi
-for cmd in curl git rsync openssl gcc; do have "${cmd}" || die "ابزار لازم نصب نشد: ${cmd}"; done
+for cmd in curl git rsync openssl gcc; do have "${cmd}" || die "Required tool was not installed: ${cmd}"; done
 
+tick
+step "Checking Python 3.12+"
 # ------------------------------------------------------------------- Python
 PYTHON_BIN=""
 for cand in python3.13 python3.12 python3; do
@@ -122,7 +153,7 @@ for cand in python3.13 python3.12 python3; do
     fi
 done
 if [ -z "${PYTHON_BIN}" ]; then
-    log "Python 3.12+ پیدا نشد؛ نصب می‌کنم…"
+    log "Python 3.12+ not found; installing"
     if [ "${FAMILY}" = "debian" ]; then
         pkg_install python3 python3-venv python3-pip python3-dev || true
         # Older Debian/Ubuntu: try the versioned packages too.
@@ -137,12 +168,14 @@ if [ -z "${PYTHON_BIN}" ]; then
         fi
     done
 fi
-[ -n "${PYTHON_BIN}" ] || die "Python 3.12 یا بالاتر لازم است و روی این سیستم نصب نشد. دستی نصب کنید و دوباره اجرا کنید."
+[ -n "${PYTHON_BIN}" ] || die "Python 3.12 or newer is required and could not be installed. Install it manually and re-run."
 "${PYTHON_BIN}" -m venv --help >/dev/null 2>&1 || {
     if [ "${FAMILY}" = "debian" ]; then pkg_install python3-venv; fi
 }
 log "Python: $("${PYTHON_BIN}" --version 2>&1) (${PYTHON_BIN})"
 
+tick
+step "Checking Node.js 24"
 # --------------------------------------------------------------------- Node
 NODE_OK=0
 if have node; then
@@ -150,7 +183,7 @@ if have node; then
     version_ge "${node_ver}" "24.0.0" && NODE_OK=1
 fi
 if [ "${NODE_OK}" -eq 0 ]; then
-    log "Node.js 24 پیدا نشد؛ از NodeSource نصب می‌کنم…"
+    log "Node.js 24 not found; installing from NodeSource"
     if [ "${FAMILY}" = "debian" ]; then
         curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
         pkg_install nodejs
@@ -159,9 +192,11 @@ if [ "${NODE_OK}" -eq 0 ]; then
         pkg_install nodejs
     fi
 fi
-have node && have npm || die "Node.js/npm نصب نشد."
+have node && have npm || die "Node.js/npm was not installed."
 log "Node: $(node --version) / npm: $(npm --version)"
 
+tick
+step "Checking MySQL 9"
 # -------------------------------------------------------------------- MySQL
 mysql_major() {
     local out=""
@@ -171,13 +206,13 @@ mysql_major() {
 }
 MYSQL_VER="$(mysql_major)"
 if [ -z "${MYSQL_VER}" ] || ! version_ge "${MYSQL_VER}" "9.0.0"; then
-    log "MySQL 9 پیدا نشد (فعلی: ${MYSQL_VER:-هیچ})؛ نصب می‌کنم…"
+    log "MySQL 9 not found (current: ${MYSQL_VER:-none}); installing"
     if [ "${FAMILY}" = "debian" ]; then
         if ! pkg_install mysql-server mysql-client 2>/dev/null; then
             # Official MySQL APT repository (MySQL 9 innovation series).
             tmpdeb="$(mktemp --suffix=.deb)"
             curl -fsSL -o "${tmpdeb}" https://dev.mysql.com/get/mysql-apt-config_0.8.36-1_all.deb \
-                || die "دانلود مخزن رسمی MySQL ناموفق بود؛ اتصال اینترنت سرور را بررسی کنید."
+                || die "Downloading the official MySQL repository failed; check the server internet connection."
             DEBIAN_FRONTEND=noninteractive dpkg -i "${tmpdeb}" || true
             rm -f "${tmpdeb}"
             pkg_update
@@ -191,37 +226,45 @@ if [ -z "${MYSQL_VER}" ] || ! version_ge "${MYSQL_VER}" "9.0.0"; then
     fi
     MYSQL_VER="$(mysql_major)"
 fi
-[ -n "${MYSQL_VER}" ] || die "MySQL نصب نشد."
-version_ge "${MYSQL_VER}" "9.0.0" || die "MySQL نصب‌شده نسخه ${MYSQL_VER} است؛ FlowDS به MySQL 9 یا بالاتر نیاز دارد. از مخزن رسمی MySQL نسخه 9 را نصب کنید و دوباره اجرا کنید."
+[ -n "${MYSQL_VER}" ] || die "MySQL was not installed."
+version_ge "${MYSQL_VER}" "9.0.0" || die "Installed MySQL is ${MYSQL_VER}; FlowDS needs MySQL 9 or newer. Install MySQL 9 from the official repository and re-run."
 log "MySQL: ${MYSQL_VER}"
 
+tick
+step "Checking Redis"
 # -------------------------------------------------------------------- Redis
 if ! have redis-server; then
-    log "Redis پیدا نشد؛ نصب می‌کنم…"
+    log "Redis not found; installing"
     if [ "${FAMILY}" = "debian" ]; then pkg_install redis-server; else pkg_install redis; fi
 fi
-have redis-server || die "Redis نصب نشد."
+have redis-server || die "Redis was not installed."
 log "Redis: $(redis-server --version | grep -oE 'v=[0-9.]+' | head -n1)"
 
+tick
+step "Checking Nginx"
 # -------------------------------------------------------------------- Nginx
 if ! have nginx; then
-    log "Nginx پیدا نشد؛ نصب می‌کنم…"
+    log "Nginx not found; installing"
     pkg_install nginx
 fi
-have nginx || die "Nginx نصب نشد."
-log "Nginx نصب است (نسخه در خروجی عمومی نمایش داده نمی‌شود)."
+have nginx || die "Nginx was not installed."
+log "Nginx installed."
 
+tick
+step "Creating system user and directories"
 # -------------------------------------------------------------- user + dirs
 if ! id "${APP_USER}" >/dev/null 2>&1; then
     useradd --system --home-dir "${BASE_DIR}" --shell /usr/sbin/nologin "${APP_USER}" 2>/dev/null \
         || useradd --system --home-dir "${BASE_DIR}" --shell /sbin/nologin "${APP_USER}"
-    log "کاربر سیستمی ${APP_USER} ساخته شد."
+    log "System user ${APP_USER} created."
 fi
 mkdir -p "${BASE_DIR}" "${APP_DIR}" "${WWW_ROOT}" "${STATIC_ROOT}" "${MEDIA_ROOT}" \
          "${ENV_DIR}" /var/log/flowds /var/lib/flowds
 chown -R "${APP_USER}:${APP_USER}" "${BASE_DIR}" /var/log/flowds /var/lib/flowds
 chmod 750 "${ENV_DIR}"
 
+tick
+step "Downloading FlowDS source"
 # ------------------------------------------------------------------- source
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LOCAL_SRC=""
@@ -229,15 +272,15 @@ if [ -f "${SCRIPT_DIR}/../backend/manage.py" ] && [ -f "${SCRIPT_DIR}/../fronten
     LOCAL_SRC="$(cd "${SCRIPT_DIR}/.." && pwd)"
 fi
 if [ -n "${LOCAL_SRC}" ] && [ "${LOCAL_SRC}" != "${APP_DIR}" ]; then
-    log "سورس محلی استفاده می‌شود: ${LOCAL_SRC}"
+    log "Using local source: ${LOCAL_SRC}"
     SRC_DIR="${LOCAL_SRC}"
 else
     if [ -d "${REPO_DIR}/.git" ]; then
-        log "به‌روزرسانی سورس از گیت‌هاب…"
+        log "Updating source from GitHub"
         git -C "${REPO_DIR}" fetch --depth 1 origin main
         git -C "${REPO_DIR}" reset --hard origin/main
     else
-        log "دریافت سورس از گیت‌هاب…"
+        log "Downloading source from GitHub"
         rm -rf "${REPO_DIR}"
         git clone --depth 1 "${REPO_URL}" "${REPO_DIR}"
     fi
@@ -261,10 +304,12 @@ rsync -a --delete \
     "${SRC_DIR}/" "${APP_DIR}/"
 chown -R "${APP_USER}:${APP_USER}" "${APP_DIR}"
 
+tick
+step "Preparing configuration"
 # ---------------------------------------------------------------------- env
 gen_secret() { openssl rand -hex 32; }
 if [ ! -f "${ENV_FILE}" ]; then
-    log "ساخت فایل تنظیمات و رازهای سرور (فقط روی همین سرور می‌مانند)…"
+    log "Creating config file and server secrets (kept only on this server)"
     DB_PASS="$(gen_secret)"
     REDIS_PASS="$(gen_secret)"
     SECRET_KEY="$(gen_secret)$(gen_secret)"
@@ -290,7 +335,7 @@ FLOWDS_HSTS_SECONDS=0
 EOF
     umask 022
 else
-    log "فایل تنظیمات موجود حفظ شد (repair/نصب مجدد رازها را عوض نمی‌کند)."
+    log "Existing config file kept (repair/reinstall does not change secrets)."
     if [ -n "${DOMAIN}" ] && ! grep -q "^FLOWDS_ALLOWED_HOSTS=.*${DOMAIN}" "${ENV_FILE}"; then
         sed -i "s|^FLOWDS_ALLOWED_HOSTS=|FLOWDS_ALLOWED_HOSTS=${DOMAIN},|" "${ENV_FILE}"
     fi
@@ -299,9 +344,11 @@ chown "root:${APP_USER}" "${ENV_FILE}"
 chmod 640 "${ENV_FILE}"
 # shellcheck disable=SC1090
 set -a; . "${ENV_FILE}"; set +a
-: "${FLOWDS_DB_PASSWORD:?رمز دیتابیس در ${ENV_FILE} نیست}"
+: "${FLOWDS_DB_PASSWORD:?database password missing in ${ENV_FILE}}"
 REDIS_PASS="$(printf '%s' "${FLOWDS_REDIS_URL}" | sed -n 's|redis://:\([^@]*\)@.*|\1|p')"
 
+tick
+step "Setting up MySQL database"
 # ------------------------------------------------------------- MySQL setup
 systemctl enable mysql 2>/dev/null || systemctl enable mysqld 2>/dev/null || true
 systemctl start mysql 2>/dev/null || systemctl start mysqld 2>/dev/null || true
@@ -310,8 +357,8 @@ for _ in $(seq 1 30); do
     sleep 2
 done
 mysqladmin --protocol=socket -u root ping >/dev/null 2>&1 \
-    || die "MySQL بالا نیامد. وضعیت: systemctl status mysql (یا mysqld) را بررسی کنید."
-log "ساخت دیتابیس و کاربر FlowDS در MySQL…"
+    || die "MySQL did not start. Check: systemctl status mysql (or mysqld)."
+log "Creating FlowDS database and user in MySQL"
 mysql --protocol=socket -u root <<SQL
 CREATE DATABASE IF NOT EXISTS flowds CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE USER IF NOT EXISTS 'flowds'@'127.0.0.1' IDENTIFIED BY '${FLOWDS_DB_PASSWORD}';
@@ -323,6 +370,8 @@ GRANT ALL PRIVILEGES ON flowds.* TO 'flowds'@'localhost';
 FLUSH PRIVILEGES;
 SQL
 
+tick
+step "Setting up Redis"
 # ------------------------------------------------------------- Redis setup
 REDIS_CONF=""
 for cand in /etc/redis/redis.conf /etc/redis.conf /etc/redis/redis-server.conf; do
@@ -343,14 +392,16 @@ systemctl enable redis-server 2>/dev/null || systemctl enable redis 2>/dev/null 
 systemctl restart redis-server 2>/dev/null || systemctl restart redis 2>/dev/null || true
 if [ -n "${REDIS_PASS}" ]; then
     redis-cli -a "${REDIS_PASS}" --no-auth-warning ping >/dev/null 2>&1 \
-        || die "Redis بالا نیامد یا رمز آن اعمال نشد. وضعیت: systemctl status redis-server را بررسی کنید."
+        || die "Redis did not start or its password was not applied. Check: systemctl status redis-server."
 else
-    redis-cli ping >/dev/null 2>&1 || die "Redis بالا نیامد."
+    redis-cli ping >/dev/null 2>&1 || die "Redis did not start."
 fi
-log "Redis آماده است (فقط localhost + رمز)."
+log "Redis ready (localhost only, password protected)."
 
+tick
+step "Installing backend and running migrations"
 # --------------------------------------------------------- backend install
-log "ساخت محیط پایتون و نصب وابستگی‌های بک‌اند…"
+log "Creating Python environment and installing backend dependencies"
 if [ ! -x "${APP_DIR}/venv/bin/python" ]; then
     runuser -u "${APP_USER}" -- "${PYTHON_BIN}" -m venv "${APP_DIR}/venv"
 fi
@@ -367,12 +418,14 @@ manage() {
         export DJANGO_SETTINGS_MODULE=flowds_prod_settings PYTHONDONTWRITEBYTECODE=1
         exec "$@"' _ "${ENV_FILE}" "${APP_DIR}/venv/bin/python" "${APP_DIR}/backend/manage.py" "$@"
 }
-log "اجرای migrate…"
+log "Running migrations"
 manage migrate --noinput
-log "جمع‌آوری فایل‌های استاتیک…"
+log "Collecting static files"
 manage collectstatic --noinput --clear >/dev/null
 chown -R "${APP_USER}:${APP_USER}" "${STATIC_ROOT}" "${MEDIA_ROOT}"
 
+tick
+step "Creating initial admin"
 # ------------------------------------------------------------- admin user
 ADMIN_CREATED=0
 if [ -z "${ADMIN_PASSWORD}" ]; then ADMIN_PASSWORD="$(openssl rand -base64 18 | tr -d '/+=' | head -c 20)"; fi
@@ -391,13 +444,15 @@ u.save()
 print('created')
 " >/dev/null
     ADMIN_CREATED=1
-    log "ادمین اولیه ساخته شد."
+    log "Initial admin created."
 else
-    log "ادمین «${ADMIN_USER}» از قبل هست؛ دست نخورد."
+    log "Admin ${ADMIN_USER} already exists; left untouched."
 fi
 
+tick
+step "Building frontend"
 # -------------------------------------------------------- frontend install
-log "نصب وابستگی‌های فرانت‌اند و بیلد Angular…"
+log "Installing frontend dependencies and building Angular"
 cd "${APP_DIR}/frontend"
 runuser -u "${APP_USER}" -- npm ci --no-audit --no-fund
 runuser -u "${APP_USER}" -- npx ng build --configuration production
@@ -405,13 +460,15 @@ DIST_DIR=""
 for cand in "${APP_DIR}/frontend/dist/flowds/browser" "${APP_DIR}/frontend/dist/flowds" "${APP_DIR}/frontend/dist/browser" "${APP_DIR}/frontend/dist"; do
     if [ -f "${cand}/index.html" ]; then DIST_DIR="${cand}"; break; fi
 done
-[ -n "${DIST_DIR}" ] || die "خروجی بیلد فرانت‌اند پیدا نشد (frontend/dist)."
+[ -n "${DIST_DIR}" ] || die "Frontend build output not found (frontend/dist)."
 rsync -a --delete "${DIST_DIR}/" "${WWW_ROOT}/"
 chown -R "${APP_USER}:${APP_USER}" "${WWW_ROOT}"
 cd "${BASE_DIR}"
 
+tick
+step "Installing services"
 # ----------------------------------------------------------------- systemd
-log "نصب سرویس‌های systemd…"
+log "Installing systemd services"
 for unit in flowds-web flowds-celery flowds-celery-beat; do
     sed "s|__APP_DIR__|${APP_DIR}|g" "${APP_DIR}/deploy/systemd/${unit}.service" \
         > "/etc/systemd/system/${unit}.service"
@@ -421,8 +478,10 @@ systemctl daemon-reload
 systemctl enable flowds-web flowds-celery flowds-celery-beat >/dev/null
 systemctl restart flowds-web flowds-celery flowds-celery-beat
 
+tick
+step "Configuring Nginx"
 # ------------------------------------------------------------------- nginx
-log "تنظیم Nginx…"
+log "Configuring Nginx"
 SERVER_NAME="${DOMAIN:-_}"
 # Global fingerprint hiding (http level): no version, no OS.
 mkdir -p /etc/nginx/conf.d
@@ -450,6 +509,8 @@ nginx -t
 systemctl enable nginx >/dev/null 2>&1 || true
 systemctl restart nginx
 
+tick
+step "Configuring SSL"
 # --------------------------------------------------------------------- SSL
 # On --repair the Nginx site is re-rendered, which would drop certbot's SSL
 # block; if a certificate already exists for the domain, reinstall it.
@@ -458,23 +519,25 @@ if [ "${WANT_SSL}" -eq 0 ] && [ -n "${DOMAIN}" ] && [ -d "/etc/letsencrypt/live/
     [ -n "${EMAIL}" ] || EMAIL="admin@${DOMAIN}"
 fi
 if [ "${WANT_SSL}" -eq 1 ]; then
-    [ -n "${DOMAIN}" ] && [ -n "${EMAIL}" ] || die "برای SSL باید --domain و --email داده شود."
+    [ -n "${DOMAIN}" ] && [ -n "${EMAIL}" ] || die "SSL needs both --domain and --email."
     if ! have certbot; then
-        log "نصب certbot…"
+        log "Installing certbot"
         if [ "${FAMILY}" = "debian" ]; then pkg_install certbot python3-certbot-nginx; else pkg_install certbot python3-certbot-nginx; fi
     fi
     certbot --nginx -d "${DOMAIN}" --non-interactive --agree-tos -m "${EMAIL}" --redirect
     sed -i 's/^FLOWDS_COOKIE_SECURE=.*/FLOWDS_COOKIE_SECURE=1/' "${ENV_FILE}"
     sed -i 's/^FLOWDS_HSTS_SECONDS=.*/FLOWDS_HSTS_SECONDS=31536000/' "${ENV_FILE}"
     systemctl restart flowds-web
-    log "گواهی SSL فعال شد: https://${DOMAIN}"
+    log "SSL certificate active: https://${DOMAIN}"
 fi
 
+tick
+step "Verifying installation"
 # ------------------------------------------------------------------ verify
-log "بررسی نهایی…"
+log "Final verification"
 for svc in flowds-web flowds-celery flowds-celery-beat nginx; do
-    systemctl is-active --quiet "${svc}" || die "سرویس ${svc} فعال نیست: systemctl status ${svc}"
-    log "سرویس ${svc}: فعال"
+    systemctl is-active --quiet "${svc}" || die "Service ${svc} is not active: systemctl status ${svc}"
+    log "Service ${svc}: active"
 done
 HEALTH=""
 for _ in $(seq 1 20); do
@@ -482,31 +545,33 @@ for _ in $(seq 1 20); do
     [ -n "${HEALTH}" ] && break
     sleep 2
 done
-[ -n "${HEALTH}" ] || die "پاسخ health از بک‌اند گرفته نشد: journalctl -u flowds-web -n 50"
-log "health بک‌اند: ${HEALTH}"
+[ -n "${HEALTH}" ] || die "No health response from the backend: journalctl -u flowds-web -n 50"
+log "Backend health: ${HEALTH}"
 NGINX_HEALTH="$(curl -fsS -H "Host: ${DOMAIN:-localhost}" "http://127.0.0.1/health/" 2>/dev/null || true)"
-[ -n "${NGINX_HEALTH}" ] || die "پاسخ health از Nginx گرفته نشد."
-log "health از Nginx: ${NGINX_HEALTH}"
+[ -n "${NGINX_HEALTH}" ] || die "No health response from Nginx."
+log "Nginx health: ${NGINX_HEALTH}"
 SERVER_HDR="$(curl -sI -H "Host: ${DOMAIN:-localhost}" "http://127.0.0.1/" | grep -i '^server:' || true)"
 case "${SERVER_HDR}" in
     *[0-9]*.[0-9]*|*Ubuntu*|*Debian*|*CentOS*|*AlmaLinux*)
-        warn "هدر Server هنوز اطلاعات نسخه/سیستم‌عامل دارد: ${SERVER_HDR}" ;;
-    *) log "هدر Server بدون نسخه و نام سیستم‌عامل است: ${SERVER_HDR:-<حذف‌شده>}" ;;
+        warn "Server header still exposes version/OS: ${SERVER_HDR}" ;;
+    *) log "Server header has no version or OS name: ${SERVER_HDR:-<removed>}" ;;
 esac
 
-echo
-log "نصب FlowDS کامل شد ✅"
+tick
+say ""
+say "  FlowDS installation completed successfully."
 if [ -n "${DOMAIN}" ]; then
-    if [ "${WANT_SSL}" -eq 1 ]; then echo "  آدرس پنل: https://${DOMAIN}"; else echo "  آدرس پنل: http://${DOMAIN}"; fi
+    if [ "${WANT_SSL}" -eq 1 ]; then say "  Panel URL        : https://${DOMAIN}"; else say "  Panel URL        : http://${DOMAIN}"; fi
 else
-    echo "  آدرس پنل: http://<IP-سرور>/  (برای دامنه و SSL: install.sh --domain ... --email ... --ssl)"
+    say "  Panel URL        : http://<server-IP>/  (domain + SSL: install.sh --domain ... --email ... --ssl)"
 fi
 if [ "${ADMIN_CREATED}" -eq 1 ]; then
-    echo "  نام کاربری ادمین: ${ADMIN_USER}"
-    echo "  رمز عبور ادمین (فقط همین یک بار نمایش داده می‌شود): ${ADMIN_PASSWORD}"
-    echo "  بعد از اولین ورود، رمز را از داخل پنل عوض کنید."
+    say "  Admin username   : ${ADMIN_USER}"
+    say "  Admin password   : ${ADMIN_PASSWORD}  (shown only once)"
+    say "  Change the password from inside the panel after first login."
 fi
-echo "  فایروال: پورت‌های 80 و 443 را باز کنید (ufw allow 80,443/tcp یا firewall-cmd --add-service=http --add-service=https --permanent)."
-echo "  به‌روزرسانی/تعمیر: sudo bash ${APP_DIR}/installation/install.sh --repair"
-[ "${REPAIR}" -eq 1 ] && log "حالت repair انجام شد؛ دیتابیس، تنظیمات و فایل‌های آپلودی حفظ شدند."
+say "  Firewall         : open ports 80 and 443 (ufw allow 80,443/tcp or firewall-cmd --add-service=http --add-service=https --permanent)."
+say "  Update / repair  : sudo bash ${APP_DIR}/installation/install.sh --repair"
+[ "${REPAIR}" -eq 1 ] && say "  Repair mode: database, settings and uploads were kept."
+say ""
 exit 0
