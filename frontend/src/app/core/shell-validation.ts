@@ -32,6 +32,7 @@ export function validateShellBody(body: string): { ok: boolean; errors: ShellLin
       errors.push({ line: idx + 1, text: raw, reason: 'non-english' });
       return;
     }
+    if (text.toLowerCase() === '%ipaddress%' || text.toLowerCase() === '%ip_address%') return;
     const lower = ` ${text.toLowerCase()} `;
     const first = text.toLowerCase().split(/\s+/)[0];
     const forbiddenHit = FORBIDDEN_ANYWHERE.some((w) =>

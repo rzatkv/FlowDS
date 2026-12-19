@@ -28,6 +28,8 @@ def validate_shell(body):
             errors.append({"line": lineno, "text": text, "reason": "دستورات حتما باید به انگلیسی وارد شوند"})
             continue
         low = text.lower()
+        if low in ("%ipaddress%", "%ip_address%"):
+            continue  # bare IP variable: rendered as ip address ... (+ secondary)
         # strip variables for token checks
         probe = low
         for v in VARIABLES:
