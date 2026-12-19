@@ -154,12 +154,18 @@ export function buildChartOption(
         textStyle: { color: dark ? '#A6AAC2' : '#666B85' },
       },
     ],
-    grid: { left: 8, right: 64, top: 42, bottom: 40, containLabel: true },
+    grid: { left: 8, right: 18, top: 42, bottom: 44, containLabel: true },
     xAxis: {
       type: 'category', data: labels,
       // Keep the first/last point (often today's spike) off the grid edge.
       boundaryGap: true,
-      axisLabel: { color: dark ? '#A6AAC2' : '#666B85', hideOverlap: true, margin: 12 },
+      axisLabel: {
+        color: dark ? '#A6AAC2' : '#666B85', hideOverlap: true, margin: 12,
+        // The first and last dates must always be fully readable; the
+        // auto interval was dropping/clipping the final date at the
+        // bottom-right of the widget.
+        showMinLabel: true, showMaxLabel: true,
+      },
       axisLine: { lineStyle: { color: dark ? 'rgba(255,255,255,.16)' : 'rgba(25,27,46,.16)' } },
     },
     yAxis: {
@@ -188,6 +194,10 @@ export function buildChartOption(
         silent: true, symbol: 'none',
         lineStyle: { type: 'dashed' as const, width: 1.5, color: colors[i % colors.length] },
         label: {
+          // Inside the plot at the start of the line: the default end
+          // position ran off the right edge and clipped the text
+          // ("میانگین: 256.59 MiB" showed cut at the widget border).
+          position: 'insideStartTop' as const, distance: 6,
           formatter: (p: { value?: unknown }) =>
             `${tools.average}: \u2066${formatTrafficBytes(Number(p.value ?? 0))}\u2069`,
           color: colors[i % colors.length], fontWeight: 700 as const,
