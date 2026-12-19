@@ -550,6 +550,12 @@ if [ "${WANT_SSL}" -eq 0 ] && [ -n "${DOMAIN}" ] && [ -d "/etc/letsencrypt/live/
 fi
 if [ "${WANT_SSL}" -eq 1 ]; then
     [ -n "${DOMAIN}" ] && [ -n "${EMAIL}" ] || die "SSL needs both --domain and --email."
+    if systemctl is-active --quiet firewalld 2>/dev/null && have firewall-cmd; then
+        firewall-cmd --permanent --add-service=http >/dev/null 2>&1 || true
+        firewall-cmd --permanent --add-service=https >/dev/null 2>&1 || true
+        firewall-cmd --reload >/dev/null 2>&1 || true
+        log "Opened http/https in firewalld"
+    fi
     if ! have certbot; then
         log "Installing certbot"
         if [ "${FAMILY}" = "debian" ]; then
