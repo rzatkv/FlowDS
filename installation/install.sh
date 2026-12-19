@@ -936,6 +936,23 @@ for pwa_path in /manifest.webmanifest /ngsw-worker.js /ngsw.json /icons/icon-192
     fi
 done
 log "PWA manifest, service worker and icons are served by Nginx."
+# The shell must reference CSS/JS that Nginx actually serves with the
+# right content type; a stale shell or missing hashed asset renders an
+# unstyled/broken dashboard even though the build itself succeeded.
+SHELL_HTML="$(cat "${WWW_ROOT}/index.html")"
+for asset in $(printf '%s' "${SHELL_HTML}" | grep -oE '(href|src)="[^"]+\.(css|js)"' | sed -E 's/^(href|src)="//; s/"$//' | sort -u); do
+    [ -s "${WWW_ROOT}/${asset}" ] || die "Build asset missing from web root: ${asset}"
+    if [ -n "${DOMAIN}" ] && [ -d "/etc/letsencrypt/live/${DOMAIN}" ]; then
+        ASSET_HDRS="$(curl -fsSkI --resolve "${DOMAIN}:443:127.0.0.1" "https://${DOMAIN}/${asset}" 2>/dev/null || true)"
+    else
+        ASSET_HDRS="$(curl -fsSI -H "Host: ${DOMAIN:-localhost}" "http://127.0.0.1/${asset}" 2>/dev/null || true)"
+    fi
+    case "${asset}" in
+        *.css) printf '%s' "${ASSET_HDRS}" | grep -qi '^content-type:.*text/css' || die "CSS asset not served as text/css: ${asset}" ;;
+        *.js) printf '%s' "${ASSET_HDRS}" | grep -qiE '^content-type:.*(javascript|ecmascript)' || die "JS asset not served as JavaScript: ${asset}" ;;
+    esac
+done
+log "Shell CSS/JS assets are served by Nginx with correct content types."
 SERVER_HDR="$(curl -sI -H "Host: ${DOMAIN:-localhost}" "http://127.0.0.1/" | grep -i '^server:' || true)"
 case "${SERVER_HDR}" in
     *[0-9]*.[0-9]*|*Ubuntu*|*Debian*|*CentOS*|*AlmaLinux*)

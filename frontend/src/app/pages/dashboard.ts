@@ -368,7 +368,7 @@ export class DashboardPage implements OnInit, OnDestroy {
       const next = found
         ? list.map((w) => (w.id === id ? { ...w, ...patch } : w))
         : [...list, { ...this.layoutOf(id), ...patch }];
-      next.forEach((w) => { w.v = 2; });
+      next.forEach((w) => { w.v = 3; });
       localStorage.setItem('flowds-dashboard-layout', JSON.stringify(next));
       return next;
     });

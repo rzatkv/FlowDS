@@ -91,7 +91,13 @@ export class App implements OnInit, OnDestroy {
     });
     const check = (): void => { void this.swUpdate.checkForUpdate().catch(() => undefined); };
     check();
-    this.updateTimer = setInterval(check, 60 * 60 * 1000);
+    // A repair must reach an open panel within minutes, not an hour:
+    // re-check on focus/visibility return and every 5 minutes.
+    window.addEventListener('focus', check);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') check();
+    });
+    this.updateTimer = setInterval(check, 5 * 60 * 1000);
   }
 
   ngOnDestroy(): void {
