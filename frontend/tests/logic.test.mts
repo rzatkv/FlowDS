@@ -6,7 +6,11 @@ import { THEME_PRESETS, THEME_PRESET_IDS } from '../src/app/core/theme-presets.t
 // Shell validation
 assert.equal(validateShellBody('interface Port-channel2.1351\ndescription %description%').ok, true);
 assert.equal(validateShellBody('interface Port-channel2.1351\nreload').ok, false);
-assert.equal(validateShellBody('interface Port-channel2.1351\nshutdown').ok, false);
+assert.equal(validateShellBody('interface Port-channel2.1351\nshutdown').ok, true);
+assert.equal(validateShellBody('interface Port-channel2.1351\nshut').ok, true);
+assert.equal(validateShellBody('interface GigabitEthernet0/1\nchannel-group 2 mode active').ok, true);
+assert.equal(validateShellBody('interface GigabitEthernet0/1\ndescription key service').ok, true);
+assert.equal(validateShellBody('interface GigabitEthernet0/1\nlogging host 1.1.1.1').ok, false);
 assert.equal(validateShellBody('interface Port-channel2.1351\nip route 0.0.0.0 0.0.0.0 1.1.1.1').ok, false);
 assert.equal(validateShellBody('interface Port-channel2.1351\nip address %ipaddress%').ok, true);
 assert.equal(validateShellBody('description only-one-line').tooShort, true);

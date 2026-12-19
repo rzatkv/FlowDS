@@ -5,12 +5,17 @@ ALLOWED_FIRST = {
     "interface", "description", "shutdown", "shut", "ip", "ipv6", "no", "bandwidth", "service-policy",
     "traffic-shape", "rate-limit", "encapsulation", "switchport", "mtu", "duplex",
     "speed", "negotiation", "load-interval", "carrier-delay", "dampening", "exit", "end",
+    # Genuine interface-submode commands (IOS + NX-OS) a port shell needs:
+    "channel-group", "channel-protocol", "spanning-tree", "storm-control",
+    "cdp", "lldp", "keepalive", "lacp", "udld", "vrf", "mpls", "standby",
+    "glbp", "vrrp", "arp", "mac-address", "media-type", "power",
+    "flowcontrol", "authentication", "dot1x", "mab", "logging", "snmp",
 }
 FORBIDDEN_TOKENS = {
     "reload", "router", "configure", "write", "copy", "erase", "delete",
-    "format", "boot", "hostname", "username", "enable", "line", "vty", "aaa",
+    "format", "boot", "hostname", "username", "line", "vty", "aaa",
     "snmp-server", "access-list", "route-map", "crypto", "key", "password", "secret",
-    "service", "logging", "ntp", "clock", "banner", "privilege", "route",
+    "service", "ntp", "clock", "banner", "privilege", "route",
 }
 FORBIDDEN_PHRASES = ["ip route", "ipv6 route"]
 VARIABLES = ["%interface_name%", "%interface_mode%", "%ipaddress%", "%shape%", "%description%", "%vlanid%"]
@@ -36,10 +41,19 @@ def validate_shell(body):
             probe = probe.replace(v, " var ")
         tokens = re.findall(r"[a-z][a-z0-9\-]*", probe)
         first = tokens[0] if tokens else ""
+        if first == "description":
+            continue  # free text: words like "key"/"service" are not commands
+        # logging/snmp are global commands except their interface forms.
+        scoped_ok = (
+            (first == "logging" and len(tokens) > 1 and tokens[1] == "event")
+            or (first == "snmp" and len(tokens) > 1 and tokens[1] == "trap")
+            or first not in ("logging", "snmp")
+        )
         forbidden = (
             any(p in low for p in FORBIDDEN_PHRASES)
             or any(t in FORBIDDEN_TOKENS for t in tokens)
             or first not in ALLOWED_FIRST
+            or not scoped_ok
         )
         if forbidden:
             errors.append({"line": lineno, "text": text, "reason": FORBIDDEN_MSG})
@@ -56,7 +70,13 @@ def terminal_blocked(command):
     if any(p in low for p in FORBIDDEN_PHRASES):
         return True
     tokens = re.findall(r"[a-z][a-z0-9\-]*", low)
+    if tokens and tokens[0] == "description":
+        return False
     if any(t in FORBIDDEN_TOKENS for t in tokens):
+        return True
+    if tokens and tokens[0] == "logging" and not (len(tokens) > 1 and tokens[1] == "event"):
+        return True
+    if tokens and tokens[0] == "snmp" and not (len(tokens) > 1 and tokens[1] == "trap"):
         return True
     # read-only show commands allowed in terminal
     if tokens and tokens[0] in ("show", "ping", "traceroute", "exit", "end"):

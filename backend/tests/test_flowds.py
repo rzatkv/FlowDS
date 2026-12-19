@@ -91,10 +91,20 @@ class FlowDSTests(TestCase):
 
     # shell rules
     def test_shell_validation(self):
-        self.assertTrue(validate_shell("interface %interface_mode%\ndescription %description%\nno shutdown")["ok"] is False)
+        self.assertTrue(validate_shell("interface %interface_name%\ndescription %description%\nno shutdown")["ok"])
         self.assertTrue(validate_shell("interface Port-channel2.1351\ndescription srv-1\nbandwidth 100000")["ok"])
-        for bad in ["reload\nexit", "shutdown\nexit", "ip route 0.0.0.0 0.0.0.0 10.0.0.1\nexit",
-                    "interface x", "توضیحات\nexit", "configure terminal\nexit"]:
+        # Port shut/no-shut and other genuine interface-submode commands.
+        for good in ["interface %interface_name%\nshut", "interface %interface_name%\nshutdown",
+                     "interface %interface_name%\nno shut",
+                     "interface GigabitEthernet0/1\nchannel-group 2 mode active\nspanning-tree portfast",
+                     "interface GigabitEthernet0/1\ncdp enable\nlldp transmit\nstorm-control broadcast level 10",
+                     "interface GigabitEthernet0/1\ndescription key service for customer\nkeepalive 10",
+                     "interface GigabitEthernet0/1\nlogging event link-status\nsnmp trap link-status"]:
+            self.assertTrue(validate_shell(good)["ok"], good)
+        for bad in ["reload\nexit", "ip route 0.0.0.0 0.0.0.0 10.0.0.1\nexit",
+                    "interface x", "توضیحات\nexit", "configure terminal\nexit",
+                    "logging host 10.0.0.1\nexit", "snmp-server community public\nexit",
+                    "router ospf 1\nexit", "username admin password x\nexit"]:
             self.assertFalse(validate_shell(bad)["ok"], bad)
 
     def test_render_secondary(self):
@@ -140,6 +150,52 @@ class FlowDSTests(TestCase):
         self.assertEqual(parsed["hostname"], "Router1")
         self.assertEqual(parsed["model"], "CISCO7606")
         self.assertEqual(parsed["os_version"], "15.2(4)S7")
+
+    def test_nexus_hostname_from_show_hostname_slow_stream(self):
+        # NX-OS: "Kernel uptime is" is not the hostname, show version
+        # streams slowly (Device name near the end), and the hostname
+        # itself comes from running "show hostname" on the device.
+        nxos = ("Cisco NX-OS Software\r\nNXOS: version 10.3(2)\r\n"
+                "  cisco Nexus9000 C9300v Chassis\r\n"
+                "Device name: switch\r\nKernel uptime is 3 day(s)\r\nswitch#")
+        parsed = parse_show_version(nxos)
+        self.assertEqual(parsed["hostname"], "switch")
+        self.assertEqual(parsed["model"], "Nexus9000 C9300v")
+        self.assertEqual(parsed["os_version"], "NX-OS 10.3(2)")
+        self.assertEqual(sshutil.parse_show_hostname(
+            "switch# show hostname\r\nswitch\r\nswitch#"), "switch")
+        self.assertEqual(sshutil.parse_show_hostname(
+            "% Invalid input detected at '^' marker.\r\nRouter1#"), "")
+
+        sent, chunks = [], [["switch#"], ["switch# terminal length 0\r\nswitch#"],
+                            ["switch# show version\r\nCisco NX-OS Software\r\n"],
+                            ["NXOS: version 10.3(2)\r\n  cisco Nexus9000 C9300v Chassis\r\n"],
+                            ["Device name: switch\r\nKernel uptime is 3 day(s)\r\nswitch#"],
+                            ["switch# show hostname\r\nswitch\r\nswitch#"]]
+
+        class Channel:
+            def send(self, data):
+                sent.append(data.strip())
+
+            def recv_ready(self):
+                return bool(chunks and chunks[0])
+
+            def recv(self, _size):
+                return chunks.pop(0).pop(0).encode() if chunks[0] else b""
+
+        class Client:
+            def invoke_shell(self):
+                return Channel()
+
+            def close(self):
+                pass
+
+        with patch("core.sshutil._connect", return_value=Client()):
+            result = sshutil.test_and_show_version(self.device)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["hostname"], "switch")
+        self.assertEqual(result["model"], "Nexus9000 C9300v")
+        self.assertIn("show hostname", sent)
 
     def test_shell_execution_enters_config_mode(self):
         # Fake Cisco: interface commands are invalid outside config mode.
