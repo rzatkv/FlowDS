@@ -1,5 +1,6 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
-import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { filter } from 'rxjs';
 import { Auth } from './core/auth';
 import { I18n, Lang, SUPPORTED_LANGS } from './core/i18n';
 import { Theme, ThemeMode } from './core/theme';
@@ -262,9 +263,21 @@ export class Shell implements OnInit {
   collapsed = signal(localStorage.getItem('flowds-sidebar') === 'collapsed');
   mobileOpen = signal(false);
   pop = signal('');
-  openGroups = signal<Set<string>>(new Set(MENU.filter((m) => 'items' in m).map((m) => m.key)));
+  openGroups = signal<Set<string>>(new Set());
 
-  ngOnInit(): void { this.auth.loadMe(); }
+  ngOnInit(): void {
+    this.auth.loadMe();
+    this.openCurrentGroup(this.router.url);
+    this.router.events.pipe(filter((e): e is NavigationEnd => e instanceof NavigationEnd))
+      .subscribe((e) => this.openCurrentGroup(e.urlAfterRedirects));
+  }
+
+  private openCurrentGroup(url: string): void {
+    const path = url.split(/[?#]/)[0];
+    const group = MENU.find((m): m is MenuGroup =>
+      'items' in m && m.items.some((i) => i.path === path));
+    this.openGroups.set(new Set(group ? [group.key] : []));
+  }
 
   isGroup(entry: MenuItem | MenuGroup): entry is MenuGroup { return 'items' in entry; }
 
