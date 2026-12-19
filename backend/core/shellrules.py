@@ -76,7 +76,9 @@ def render_shell(body, service=None, device=None):
             "%interfacemode%": service.interface_type,
             "%shape%": f"{service.bandwidth_mbps}m",
             "%description%": service.server_name,
+            "%servername%": service.server_name,
             "%vlanid%": vlanid,
+            "%vlan_id%": vlanid,
         }
         ips = [p.strip() for p in (service.ip_addresses or "").split(",") if p.strip()]
     else:
@@ -91,6 +93,7 @@ def render_shell(body, service=None, device=None):
             for pair in ("%interface_mode% %interface_name%", "%interfacemode% %interfacename%",
                          "%interface_mode% %interfacename%", "%interfacemode% %interface_name%"):
                 line = line.replace(pair, service.full_interface)
+        line = line.replace("%ip_address%", "%ipaddress%")
         if "%ipaddress%" in line:
             if not ips:
                 out.append(line.replace("%ipaddress%", "").strip())

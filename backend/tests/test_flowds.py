@@ -113,6 +113,24 @@ class FlowDSTests(TestCase):
         self.assertEqual(lines[2], "ip address 192.168.2.1/24 secondary")
         self.assertEqual(lines[3], "description srv-1")
 
+    def test_all_variables_render(self):
+        from core.sms import render_template
+        service = self.make_service()
+        lines = render_shell(
+            "interface %interface_name%\ndescription %description%\n"
+            "service-policy output %shape%\nencapsulation dot1Q %vlanid%\n"
+            "ip address %ipaddress%",
+            service=service)
+        self.assertEqual(lines, ["interface Port-channel2.1351", "description srv-1",
+                                 "service-policy output 100m", "encapsulation dot1Q 1351",
+                                 "ip address 192.168.1.1/24",
+                                 "ip address 192.168.2.1/24 secondary"])
+        text = render_template("سلام %clientname%، سرور %servername% به %percentage% درصد رسید",
+                               {"servername": "srv-1", "percentage": 80.0,
+                                "clientname": "رضا کریمی"})
+        self.assertEqual(text, "سلام رضا کریمی، سرور srv-1 به 80 درصد رسید")
+        self.assertNotIn("%", text)
+
     def test_show_version_parse(self):
         parsed = parse_show_version(SHOW_VERSION)
         self.assertEqual(parsed["hostname"], "Router1")
