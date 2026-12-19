@@ -92,6 +92,16 @@ def check_otp(identifier, purpose, code):
 
 def run_shell_execution(device, shell, operation, service=None):
     commands = render_shell(shell.body, service=service, device=device) if shell else []
+    skipped_notes = []
+    if service is not None and not service.bandwidth_mbps:
+        kept = []
+        for cmd in commands:
+            if cmd.strip().lower().startswith("service-policy"):
+                skipped_notes.append(
+                    f"service-policy skipped: shape is 0, not applied ({cmd.strip()})")
+            else:
+                kept.append(cmd)
+        commands = kept
     execution = Execution.objects.create(device=device, shell=shell,
                                          shell_name=shell.name if shell else "",
                                          operation=operation, status="running")
@@ -103,7 +113,7 @@ def run_shell_execution(device, shell, operation, service=None):
         return execution
     ok, full_log, error = sshutil.run_commands(device, commands, config_mode=True)
     execution.status = "success" if ok else "failed"
-    execution.log = full_log
+    execution.log = ("\n".join(skipped_notes) + "\n" + full_log) if skipped_notes else full_log
     execution.finished_at = timezone.now()
     execution.save()
     log("system", "system", f"shell {operation} on {device.name}", execution.status)
