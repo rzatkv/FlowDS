@@ -38,7 +38,7 @@ ADMIN_PASSWORD="${FLOWDS_ADMIN_PASSWORD:-}"
 # the install log, never to the terminal.
 INSTALL_LOG="/var/log/flowds-install.log"
 mkdir -p "$(dirname "${INSTALL_LOG}")" 2>/dev/null || INSTALL_LOG="/tmp/flowds-install.log"
-: >> "${INSTALL_LOG}" 2>/dev/null || INSTALL_LOG="/tmp/flowds-install.log"
+: > "${INSTALL_LOG}" 2>/dev/null || INSTALL_LOG="/tmp/flowds-install.log"
 exec 3>&1
 exec >>"${INSTALL_LOG}" 2>&1
 CURRENT_STEP="starting"
@@ -280,8 +280,8 @@ if [ -n "${LOCAL_SRC}" ] && [ "${LOCAL_SRC}" != "${APP_DIR}" ]; then
 else
     if [ -d "${REPO_DIR}/.git" ]; then
         log "Updating source from GitHub"
-        git -C "${REPO_DIR}" fetch --depth 1 origin main
-        git -C "${REPO_DIR}" reset --hard origin/main
+        git -c safe.directory="${REPO_DIR}" -C "${REPO_DIR}" fetch --depth 1 origin main
+        git -c safe.directory="${REPO_DIR}" -C "${REPO_DIR}" reset --hard origin/main
     else
         log "Downloading source from GitHub"
         rm -rf "${REPO_DIR}"
