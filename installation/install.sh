@@ -206,28 +206,31 @@ mysql_major() {
 }
 MYSQL_VER="$(mysql_major)"
 if [ -z "${MYSQL_VER}" ] || ! version_ge "${MYSQL_VER}" "9.0.0"; then
-    log "MySQL 9 not found (current: ${MYSQL_VER:-none}); installing"
+    log "MySQL 9 not found (current: ${MYSQL_VER:-none}); installing from the official MySQL repository"
+    # Distro packages ship MySQL 8.0, so always use the official MySQL
+    # repository and its innovation (9.x) series.
     if [ "${FAMILY}" = "debian" ]; then
-        if ! pkg_install mysql-server mysql-client 2>/dev/null; then
-            # Official MySQL APT repository (MySQL 9 innovation series).
-            tmpdeb="$(mktemp --suffix=.deb)"
-            curl -fsSL -o "${tmpdeb}" https://dev.mysql.com/get/mysql-apt-config_0.8.36-1_all.deb \
-                || die "Downloading the official MySQL repository failed; check the server internet connection."
-            DEBIAN_FRONTEND=noninteractive dpkg -i "${tmpdeb}" || true
-            rm -f "${tmpdeb}"
-            pkg_update
-            pkg_install mysql-server mysql-client
-        fi
+        tmpdeb="$(mktemp --suffix=.deb)"
+        curl -fsSL -o "${tmpdeb}" https://dev.mysql.com/get/mysql-apt-config_0.8.36-1_all.deb \
+            || die "Downloading the official MySQL repository failed; check the server internet connection."
+        echo "mysql-apt-config mysql-apt-config/select-server select mysql-innovation" | debconf-set-selections || true
+        DEBIAN_FRONTEND=noninteractive dpkg -i "${tmpdeb}" || true
+        rm -f "${tmpdeb}"
+        pkg_update
+        pkg_install mysql-server mysql-client
     else
-        if ! pkg_install mysql-server mysql 2>/dev/null; then
-            dnf install -y https://dev.mysql.com/get/mysql84-community-release-el9-1.noarch.rpm || true
-            pkg_install mysql-community-server mysql-community-client
+        dnf module disable -y mysql >/dev/null 2>&1 || true
+        dnf install -y https://dev.mysql.com/get/mysql84-community-release-el9-1.noarch.rpm || true
+        if have dnf; then
+            dnf config-manager --disable mysql-8.4-lts-community >/dev/null 2>&1 || true
+            dnf config-manager --enable mysql-innovation-community >/dev/null 2>&1 || true
         fi
+        pkg_install mysql-community-server mysql-community-client
     fi
     MYSQL_VER="$(mysql_major)"
 fi
 [ -n "${MYSQL_VER}" ] || die "MySQL was not installed."
-version_ge "${MYSQL_VER}" "9.0.0" || die "Installed MySQL is ${MYSQL_VER}; FlowDS needs MySQL 9 or newer. Install MySQL 9 from the official repository and re-run."
+version_ge "${MYSQL_VER}" "9.0.0" || die "Installed MySQL is ${MYSQL_VER}; FlowDS needs MySQL 9 or newer."
 log "MySQL: ${MYSQL_VER}"
 
 tick
