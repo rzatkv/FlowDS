@@ -1,0 +1,38 @@
+# Python / Django
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+backend/.venv/
+*.egg-info/
+db.sqlite3
+staticfiles/
+media/
+
+# Node / Angular
+node_modules/
+frontend/node_modules/
+frontend/dist/
+dist/
+frontend/.angular/
+.angular/
+
+# Env / secrets — never commit
+.env
+*.env
+flowds.env
+
+# Logs / runtime
+*.log
+logs/
+celerybeat-schedule*
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
+backend/assets/*.ttf
+frontend/screenshots/
+SPEC.md
+CONTRACT.md
+backend/media/

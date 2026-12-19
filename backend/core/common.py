@@ -1,0 +1,110 @@
+import hashlib
+import secrets
+from datetime import timedelta
+
+from django.utils import timezone
+from rest_framework import permissions
+from rest_framework.response import Response
+
+from . import sshutil
+from .messages import error_response
+from .models import Execution, LogEntry, OtpCode
+from .shellrules import render_shell
+
+
+def client_ip(request):
+    forwarded = request.META.get("HTTP_X_FORWARDED_FOR", "")
+    return (forwarded.split(",")[0].strip() if forwarded else request.META.get("REMOTE_ADDR", ""))[:64]
+
+
+def log(kind, actor, action, detail="", request=None):
+    return LogEntry.objects.create(kind=kind, actor=str(actor)[:255], action=str(action)[:512],
+                                   detail=str(detail)[:4000],
+                                   ip=client_ip(request) if request is not None else "")
+
+
+class StaffPermission(permissions.BasePermission):
+    """Fine-grained staff permission: view.permission_map[action] -> code."""
+    def has_permission(self, request, view):
+        user = request.user
+        if not user or not user.is_authenticated:
+            return False
+        if user.is_superuser:
+            return True
+        code = getattr(view, "permission_map", {}).get(getattr(view, "action", None))
+        if code is None:
+            code = getattr(view, "required_permission", None)
+        if code is None:
+            return True
+        profile = getattr(user, "profile", None)
+        return bool(profile and code in profile.permission_codes())
+
+
+def crud_map(prefix, extra=None):
+    mapping = {"list": f"{prefix}.view", "retrieve": f"{prefix}.view", "create": f"{prefix}.create",
+               "update": f"{prefix}.edit", "partial_update": f"{prefix}.edit", "destroy": f"{prefix}.delete"}
+    if extra:
+        mapping.update(extra)
+    return mapping
+
+
+class AdminLogMixin:
+    def perform_create(self, serializer):
+        super().perform_create(serializer)
+        log("admin", self.request.user.username, f"create {self.__class__.__name__}",
+            getattr(serializer.instance, "pk", ""), self.request)
+
+    def perform_update(self, serializer):
+        super().perform_update(serializer)
+        log("admin", self.request.user.username, f"update {self.__class__.__name__}",
+            getattr(serializer.instance, "pk", ""), self.request)
+
+    def perform_destroy(self, instance):
+        log("admin", self.request.user.username, f"delete {self.__class__.__name__}",
+            getattr(instance, "pk", ""), self.request)
+        super().perform_destroy(instance)
+
+
+def confirm_delete(request, field, expected):
+    value = (request.data or {}).get(field, "") if hasattr(request, "data") else ""
+    if str(value) != str(expected):
+        return error_response(request, "delete_confirm_mismatch", 400, field=field)
+    return None
+
+
+def make_otp(identifier, purpose):
+    code = f"{secrets.randbelow(1000000):06d}"
+    OtpCode.objects.create(identifier=identifier, purpose=purpose,
+                           code_hash=hashlib.sha256(code.encode()).hexdigest(),
+                           expires_at=timezone.now() + timedelta(minutes=10))
+    return code
+
+
+def check_otp(identifier, purpose, code):
+    otp = (OtpCode.objects.filter(identifier=identifier, purpose=purpose, used=False,
+                                  expires_at__gt=timezone.now()).order_by("-created_at").first())
+    if not otp or otp.code_hash != hashlib.sha256(str(code).encode()).hexdigest():
+        return False
+    otp.used = True
+    otp.save(update_fields=["used"])
+    return True
+
+
+def run_shell_execution(device, shell, operation, service=None):
+    commands = render_shell(shell.body, service=service, device=device) if shell else []
+    execution = Execution.objects.create(device=device, shell=shell,
+                                         shell_name=shell.name if shell else "",
+                                         operation=operation, status="running")
+    if not shell:
+        execution.status = "skipped"
+        execution.log = "no shell configured"
+        execution.finished_at = timezone.now()
+        execution.save()
+        return execution
+    ok, full_log, error = sshutil.run_commands(device, commands)
+    execution.status = "success" if ok else "failed"
+    execution.log = full_log
+    execution.finished_at = timezone.now()
+    execution.save()
+    log("system", "system", f"shell {operation} on {device.name}", execution.status)
+    return execution

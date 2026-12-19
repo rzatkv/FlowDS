@@ -1,0 +1,80 @@
+"""Client for nfsen-traffic-api (health, interfaces, batch traffic)."""
+import json
+import urllib.error
+import urllib.request
+
+from .crypto import decrypt
+
+
+def base_url(monitor):
+    domain = (monitor.nfsen_domain or "").strip()
+    if domain:
+        if domain.startswith(("http://", "https://")):
+            return domain.rstrip("/"), "nfsen_domain"
+        return f"http://{domain}".rstrip("/"), "nfsen_domain"
+    ip = (monitor.nfsen_ip or "").strip()
+    if ip.startswith(("http://", "https://")):
+        return ip.rstrip("/"), "nfsen_ip"
+    return f"http://{ip}:8088", "nfsen_ip"
+
+
+def _request(monitor, method, path, payload=None, api_key=None, timeout=20):
+    base, field = base_url(monitor)
+    url = base + path
+    data = json.dumps(payload).encode() if payload is not None else None
+    req = urllib.request.Request(url, data=data, method=method)
+    key = api_key if api_key is not None else decrypt(monitor.api_key_enc)
+    if key:
+        req.add_header("Authorization", f"Bearer {key}")
+    if data:
+        req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            body = resp.read().decode(errors="replace")
+            return resp.status, json.loads(body) if body else {}, field
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode(errors="replace") if exc.fp else ""
+        try:
+            parsed = json.loads(body) if body else {}
+        except ValueError:
+            parsed = {"detail": body}
+        return exc.code, parsed, field
+    except Exception as exc:
+        return 0, {"detail": str(exc)}, field
+
+
+def test_monitor(monitor, api_key=None):
+    """Returns (ok, fields_dict, detail). Field names the bad input."""
+    if not monitor.nfsen_ip and not monitor.nfsen_domain:
+        return False, {"nfsen_ip": ["آی پی یا دامنه سرور NfSen لازم است"]}, "آی پی یا دامنه سرور NfSen لازم است"
+    status, data, field = _request(monitor, "GET", "/health", api_key=api_key)
+    if status != 200:
+        msg = data.get("detail") or f"health check failed ({status})"
+        return False, {field: [str(msg)]}, str(msg)
+    status, data, field = _request(monitor, "GET", "/api/v1/interfaces", api_key=api_key)
+    if status in (401, 403):
+        return False, {"api_key": ["کلید وب سرویس NfSen اشتباه است"]}, "کلید وب سرویس NfSen اشتباه است"
+    if status != 200:
+        msg = data.get("detail") or f"interfaces failed ({status})"
+        return False, {field: [str(msg)]}, str(msg)
+    interfaces = data.get("interfaces") or data.get("results") or []
+    names = []
+    for item in interfaces:
+        if isinstance(item, dict):
+            names.append(item.get("name") or item.get("interface") or item.get("label") or "")
+        else:
+            names.append(str(item))
+    if monitor.device_name and names and not any(monitor.device_name in n for n in names):
+        # device_name is the router name in NfSen; only fail if list clearly has routers
+        routers = {item.get("router") for item in interfaces if isinstance(item, dict) and item.get("router")}
+        if routers and monitor.device_name not in routers:
+            return False, {"device_name": ["نام دستگاه در سرور NfSen پیدا نشد"]}, "نام دستگاه در سرور NfSen پیدا نشد"
+    return True, {}, "اتصال موفقیت آمیز بود"
+
+
+def collect_batch(monitor, interfaces, date_from, date_to):
+    payload = {"interfaces": interfaces, "from": date_from, "to": date_to}
+    status, data, _ = _request(monitor, "POST", "/api/v1/traffic/batch", payload=payload, timeout=300)
+    if status != 200:
+        raise RuntimeError(data.get("detail") or f"collect failed ({status})")
+    return data.get("results") or []
