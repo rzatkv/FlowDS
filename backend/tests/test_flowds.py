@@ -364,6 +364,44 @@ class FlowDSTests(TestCase):
         self.assertTrue(ok, error)
         self.assertEqual(sent, ["copy running-config startup-config", "wr"])
 
+    def test_save_config_nxos_copy_success_never_sends_wr(self):
+        # NX-OS copy streams a progress bar (with pauses) and ends with
+        # "Copy complete." + prompt, no "[OK]". That is success: wr must
+        # never be sent (it is invalid on NX-OS and used to fail the
+        # whole shell after the config had already been saved).
+        sent = []
+        chunks = ["Cisco9K-Core# copy running-config startup-config\r\n"
+                  "[#                                       ]   0%\r",
+                  None,  # pause mid-copy: no output for a while
+                  "[####################                    ]  50%\r",
+                  "[########################################] 100%\r\n"
+                  "Copy complete, now saving to disk (please wait)...\r\n"
+                  "Copy complete.\r\nCisco9K-Core#"]
+
+        class Channel:
+            def send(self, data):
+                sent.append(data.strip())
+                if data.strip() == "wr":
+                    chunks.append("\r\n                ^\r\n"
+                                  "% Incomplete command at '^' marker.\r\n"
+                                  "Cisco9K-Core#")
+
+            def recv_ready(self):
+                if chunks and chunks[0] is None:
+                    chunks.pop(0)
+                    return False
+                return bool(chunks)
+
+            def recv(self, _size):
+                return chunks.pop(0).encode()
+
+        log = []
+        with patch("core.sshutil.time.sleep"):
+            ok, error = sshutil._save_config(Channel(), log)
+        self.assertTrue(ok, error)
+        self.assertEqual(sent, ["copy running-config startup-config"])
+        self.assertIn("Copy complete.", "".join(log))
+
     @patch("core.views_main.sshutil.test_and_show_version")
     def test_device_create_parses(self, mock_test):
         mock_test.return_value = {"ok": True, "output": SHOW_VERSION, "error": "",

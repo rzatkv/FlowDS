@@ -224,30 +224,74 @@ def _send(channel, log_parts, command, wait=1.2, until_prompt=False):
     return output
 
 
+_SAVE_OK_MARKERS = ("[OK]", "Copy complete")
+_DESTINATION_RE = re.compile(r"destination filename|\[startup-config\]\s*\?", re.I)
+
+
+def _run_save_command(channel, log_parts, command, timeout=120):
+    """Run one save command and wait for the device prompt to return.
+
+    Returns True (saved), False (device reported an error and is back at
+    the prompt, so a fallback command may safely be sent), or None (no
+    prompt within ``timeout``: the device may still be saving, so
+    NOTHING else may be sent — a queued ``wr`` would run afterwards on
+    NX-OS, fail there, and wrongly fail the whole shell).
+
+    A destination question is answered with Enter (accept the default).
+    Success is the prompt returning with no error after the command echo
+    or a success marker (``[OK]`` on IOS, ``Copy complete`` on NX-OS);
+    progress output and pauses mid-copy are waited through, never
+    treated as failure.
+    """
+    log_parts.append(f"{command}\n")
+    channel.send(command + "\n")
+    deadline = time.monotonic() + timeout
+    chunks = []
+    answered = 0
+    while time.monotonic() < deadline:
+        if not channel.recv_ready():
+            time.sleep(0.1)
+            continue
+        chunk = channel.recv(65535).decode(errors="replace")
+        if not chunk:
+            time.sleep(0.1)
+            continue
+        chunks.append(chunk)
+        log_parts.append(chunk)
+        output = "".join(chunks)
+        questions = len(_DESTINATION_RE.findall(output))
+        if questions > answered:
+            # Device asks where to save: accept the default with Enter.
+            answered = questions
+            channel.send("\n")
+            log_parts.append("\n")
+            continue
+        lines = [ln.strip() for ln in _clean(output).splitlines() if ln.strip()]
+        if not lines or not _PROMPT.match(lines[-1]):
+            continue
+        # Prompt is back: the device is idle and this command is over.
+        if detect_error(output, command):
+            return False
+        if command in output or any(m in output for m in _SAVE_OK_MARKERS):
+            return True
+        # A bare prompt with neither echo nor marker is leftover output
+        # from the previous command; keep waiting for this command.
+    return None
+
+
 def _save_config(channel, log_parts):
-    """Persist running-config after a shell: copy running-config
-    startup-config, pressing Enter at the destination prompt some devices
-    show, and falling back to ``wr`` on devices that only accept that.
+    """Persist running-config after a shell, exactly as promised:
+    ``copy running-config startup-config`` first (Enter if it asks for
+    the destination); if that succeeds we are done and ``wr`` is NEVER
+    sent. ``wr`` is only the fallback when copy itself failed.
     Returns (ok, error)."""
-    for command in ("copy running-config startup-config", "wr"):
-        output = _send(channel, log_parts, command, wait=2.0)
-        for _ in range(30):
-            if "estination filename" in output or "[startup-config]" in output:
-                # Device asks where to save: accept the default with Enter.
-                channel.send("\n")
-                log_parts.append("\n")
-                output = _read(channel, 2.0)
-                log_parts.append(output)
-                continue
-            if detect_error(output, command):
-                break
-            if "[OK]" in output or output.rstrip().endswith("#"):
-                return True, ""
-            output = _read(channel, 1.0)
-            log_parts.append(output)
-            if not output:
-                break
-        if not detect_error(output, command) and "[OK]" in "".join(log_parts):
+    result = _run_save_command(
+        channel, log_parts, "copy running-config startup-config")
+    if result is True:
+        return True, ""
+    if result is False:
+        # Copy failed and the device is back at the prompt: try wr.
+        if _run_save_command(channel, log_parts, "wr") is True:
             return True, ""
     error = "could not save configuration (copy running-config startup-config / wr failed)"
     log_parts.append(error + "\n")
