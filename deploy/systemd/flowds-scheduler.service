@@ -1,0 +1,28 @@
+[Unit]
+Description=FlowDS Celery scheduler worker (exact-interval dispatch, alerts)
+After=network.target mysql.service mysqld.service redis-server.service redis.service
+Wants=network.target
+
+[Service]
+Type=exec
+User=flowds
+Group=flowds
+WorkingDirectory=__APP_DIR__/backend
+EnvironmentFile=/etc/flowds/flowds.env
+Environment=DJANGO_SETTINGS_MODULE=flowds_prod_settings
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=__APP_DIR__/venv/bin/celery -A config.celery:app worker --loglevel=INFO --concurrency=1 -Q scheduler
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=__APP_DIR__ /var/lib/flowds /var/log/flowds
+
+[Install]
+WantedBy=multi-user.target

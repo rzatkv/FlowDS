@@ -79,9 +79,24 @@ CELERY_BEAT_SCHEDULE = {
     # Check every second (cheap query) so whatever interval the admin set
     # (1, 3, 7, ... minutes) is dispatched at that exact minute; a 60s tick
     # added up to a minute to every interval.
-    "collect-due-monitors": {"task": "core.tasks.collect_due_monitors", "schedule": 1.0},
-    "evaluate-alerts": {"task": "core.tasks.evaluate_alerts", "schedule": 300.0},
-    "monthly-reset-check": {"task": "core.tasks.monthly_reset", "schedule": 3600.0},
+    # expires: a tick that could not run in time is dropped, never queued
+    # up behind a long collection to fire late in a burst.
+    "collect-due-monitors": {"task": "core.tasks.collect_due_monitors", "schedule": 1.0,
+                             "options": {"expires": 2.0}},
+    "evaluate-alerts": {"task": "core.tasks.evaluate_alerts", "schedule": 60.0,
+                        "options": {"expires": 55.0}},
+    "monthly-reset-check": {"task": "core.tasks.monthly_reset", "schedule": 3600.0,
+                            "options": {"expires": 3500.0}},
+}
+# The 1-second dispatch check must never wait in line behind a collection
+# that takes minutes: scheduler tasks run on their own queue/worker
+# (flowds-scheduler), collections on theirs (flowds-celery). Sharing one
+# queue made the exact interval slip whenever a collection ran long.
+CELERY_TASK_ROUTES = {
+    "core.tasks.collect_monitor_task": {"queue": "collect"},
+    "core.tasks.collect_due_monitors": {"queue": "scheduler"},
+    "core.tasks.evaluate_alerts": {"queue": "scheduler"},
+    "core.tasks.monthly_reset": {"queue": "scheduler"},
 }
 
 AUTH_PASSWORD_VALIDATORS = [

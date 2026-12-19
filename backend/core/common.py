@@ -164,3 +164,27 @@ def control_service(service, action):
     service.status = "limited" if action == "limit" else "blocked"
     service.save(update_fields=["status", "updated_at"])
     return execution
+
+
+def enforce_traffic_limit(service):
+    """At 100% usage the service is limited automatically, always.
+
+    Independent of any TrafficAlert configuration: reaching the traffic
+    cap runs the device limit shell and sets status=limited. Only an
+    active service transitions, so the shell never re-runs on every
+    collection; adding traffic restores it via restore_service.
+    """
+    if service.status != "active":
+        return None
+    if not service.total_bytes or service.used_bytes < service.total_bytes:
+        return None
+    try:
+        execution = control_service(service, "limit")
+    except Exception as exc:  # shell trouble must never leave it active
+        service.status = "limited"
+        service.save(update_fields=["status", "updated_at"])
+        log("system", "system", f"limit shell failed for {service.server_name}", str(exc))
+        execution = None
+    log("system", "system", f"traffic exhausted, limited {service.server_name}",
+        f"{service.used_bytes}/{service.total_bytes} bytes")
+    return execution

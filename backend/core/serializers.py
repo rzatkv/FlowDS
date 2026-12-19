@@ -276,7 +276,7 @@ class ServiceSerializer(serializers.ModelSerializer):
     percent_used = serializers.ReadOnlyField()
     total_bytes = serializers.ReadOnlyField()
     bandwidth_display = serializers.SerializerMethodField()
-    # Traffic display is decimal B/KB/MB/GB/TB; exactly 1000 GB = 1 TB.
+    # Traffic display is binary B/KiB/MiB/GiB/TiB like NetFlow; 1024 GiB = 1 TiB.
     # `monthly_traffic_gb` is also accepted as input (see to_internal_value).
     monthly_traffic_gb = serializers.SerializerMethodField()
     used_gb = serializers.SerializerMethodField()
@@ -304,7 +304,7 @@ class ServiceSerializer(serializers.ModelSerializer):
                 data["monthly_traffic_bytes"] = gb_to_bytes(data.pop("monthly_traffic_gb"))
             except ValueError:
                 raise serializers.ValidationError(
-                    {"monthly_traffic_gb": ["مقدار ترافیک بر حسب گیگابایت باید عددی نامنفی باشد"]}) from None
+                    {"monthly_traffic_gb": ["مقدار ترافیک بر حسب GiB باید عددی نامنفی باشد"]}) from None
         return super().to_internal_value(data)
 
     def get_bandwidth_display(self, obj):

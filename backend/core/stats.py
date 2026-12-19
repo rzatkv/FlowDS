@@ -15,13 +15,13 @@ def _entry(name, value):
 
 
 def _series(name, data):
-    """Bytes kept for compatibility; GB data + decimal unit hint by max."""
+    """Bytes kept for compatibility; exact GiB data + binary unit hint by max."""
     values = [int(v or 0) for v in data]
     peak = max(values) if values else 0
     unit, divisor = next(((u, sz) for u, sz in UNITS if peak >= sz), ("B", 1))
     return {"name": name, "data": values,
-            "data_gb": [round(v / GB, 4) for v in values],
-            "display_data": [round(v / divisor, 3) for v in values],
+            "data_gb": [v / GB for v in values],
+            "display_data": [round(v / divisor, 2) for v in values],
             "unit": unit}
 
 

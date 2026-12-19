@@ -87,12 +87,11 @@ export class ConfirmDelete implements OnChanges {
 export type ChartKind = 'line' | 'bar' | 'area';
 
 export function formatTrafficBytes(value: number): string {
-  const fa = document.documentElement.lang === 'fa';
-  const names = fa ? ['بایت', 'کیلوبایت', 'مگابایت', 'گیگابایت', 'ترابایت'] : ['B', 'KB', 'MB', 'GB', 'TB'];
+  const names = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
   const num = (v: number) => latinDigits(String(Math.round(v * 100) / 100));
   let idx = 0;
   let amount = value;
-  while (Math.abs(amount) >= 1000 && idx < 4) { amount /= 1000; idx++; }
+  while (Math.abs(amount) >= 1024 && idx < 4) { amount /= 1024; idx++; }
   return `${num(amount)} ${names[idx]}`;
 }
 

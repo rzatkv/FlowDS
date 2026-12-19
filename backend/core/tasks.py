@@ -10,7 +10,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from . import nfsen
-from .common import log, restore_service, run_shell_execution
+from .common import enforce_traffic_limit, log, restore_service, run_shell_execution
 from .models import AlertFiring, Monitor, Service, SystemSettings, TrafficAlert, TrafficSample
 from .sms import render_template, send_sms
 
@@ -70,8 +70,10 @@ def collect_monitor(monitor, claimed_at=None):
             service.save(update_fields=["used_bytes", "period_start", "updated_at"])
             TrafficSample.objects.create(service=service, upload_bytes=upload,
                                          download_bytes=download, total_bytes=total)
-        log("system", "system", f"collect monitor {monitor.device_name}", f"{len(services)} services")
-        return {"services": len(services), "updated": updated,
+        limited = sum(1 for service in services if enforce_traffic_limit(service))
+        log("system", "system", f"collect monitor {monitor.device_name}",
+            f"{len(services)} services, {limited} limited at 100%")
+        return {"services": len(services), "updated": updated, "limited": limited,
                 "last_collected_at": anchor.isoformat()}
     finally:
         cache.delete(lock_key)
@@ -89,18 +91,28 @@ def collect_due_monitors():
     now = timezone.now()
     due = []
     for monitor in Monitor.objects.all():
-        if not (monitor.last_collected_at is None or
-                monitor.last_collected_at + timedelta(minutes=monitor.collect_interval_minutes) <= now):
-            continue
+        interval = timedelta(minutes=monitor.collect_interval_minutes)
+        if monitor.last_collected_at is None:
+            anchor = now
+        else:
+            due_at = monitor.last_collected_at + interval
+            if due_at > now:
+                continue
+            # Anchor to the exact due time, not to "now": claiming at now
+            # added the beat tick's sub-second lateness to every cycle, so
+            # the period drifted past the admin's exact interval. Only a
+            # monitor that missed a whole cycle or more re-anchors to now
+            # (one catch-up collection, never a burst).
+            anchor = due_at if now - due_at < interval else now
         # Claim this cycle atomically at dispatch time: the next collection
-        # is due exactly one interval after this claim, and a second beat
+        # is due exactly one interval after this anchor, and a second beat
         # tick cannot enqueue a duplicate while this one is still running.
         claimed = Monitor.objects.filter(
             pk=monitor.pk, last_collected_at=monitor.last_collected_at,
-        ).update(last_collected_at=now)
+        ).update(last_collected_at=anchor)
         if claimed:
             due.append(monitor.id)
-            collect_monitor_task.delay(monitor.id, now.isoformat())
+            collect_monitor_task.delay(monitor.id, anchor.isoformat())
     return {"due": due}
 
 
@@ -124,6 +136,10 @@ def monthly_reset():
 
 
 def evaluate_alerts_now():
+    # Safety net, independent of alert configuration: any active service
+    # at/over 100% is limited now (collection also enforces immediately).
+    for service in Service.objects.filter(status="active").select_related("device"):
+        enforce_traffic_limit(service)
     settings = SystemSettings.load()
     fired = 0
     period_key = jalali_month_start().isoformat()
@@ -138,7 +154,9 @@ def evaluate_alerts_now():
             fired += 1
             values = {"servername": service.server_name, "percentage": service.percent_used,
                       "clientname": service.customer.full_name if service.customer else ""}
-            if alert.device_operation and alert.action in ("limit", "block"):
+            target = "limited" if alert.action == "limit" else "blocked"
+            if alert.device_operation and alert.action in ("limit", "block") \
+                    and service.status != target:
                 ops = getattr(service.device, "operations", None)
                 shell = None
                 if ops:

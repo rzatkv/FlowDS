@@ -178,26 +178,22 @@ export class I18n {
     return this.lang() === 'fa' ? persianDigits(String(value)) : latinDigits(String(value));
   }
 
-  /** Decimal traffic units B/KB/MB/GB/TB; exactly 1000 GB = 1 TB. */
+  /** Binary traffic units exactly like NetFlow: B/KiB/MiB/GiB/TiB,
+   *  1024 GiB = 1 TiB. Raw bytes are never rounded in calculation;
+   *  the headline matches NetFlow's two-decimal presentation. */
   bytes(value: number | null | undefined): string {
     if (value === null || value === undefined || Number.isNaN(value)) return '—';
-    const units: Record<string, string[]> = {
-      fa: ['بایت', 'کیلوبایت', 'مگابایت', 'گیگابایت', 'ترابایت'],
-      ar: ['بايت', 'كيلوبايت', 'ميغابايت', 'غيغابايت', 'تيرابايت'],
-      ru: ['Б', 'КБ', 'МБ', 'ГБ', 'ТБ'],
-      fr: ['o', 'Ko', 'Mo', 'Go', 'To'],
-    };
-    const names = units[this.lang()] ?? ['B', 'KB', 'MB', 'GB', 'TB'];
+    const names = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
     let idx = 0;
     let amount = value;
-    while (Math.abs(amount) >= 1000 && idx < 4) { amount /= 1000; idx++; }
+    while (Math.abs(amount) >= 1024 && idx < 4) { amount /= 1024; idx++; }
     return this.num(`${trimNum(amount)} ${names[idx]}`);
   }
 
-  /** Format a gigabyte value (backend *_gb fields), decimal units. */
+  /** Format a GiB value (backend *_gb fields), binary units. */
   gb(value: number | null | undefined): string {
     if (value === null || value === undefined || Number.isNaN(value)) return '—';
-    return this.bytes(value * 1000 ** 3);
+    return this.bytes(value * 1024 ** 3);
   }
 
   /** fa: Jalali/Shamsi with Latin digits; others: localized Gregorian. */

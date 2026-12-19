@@ -26,9 +26,9 @@ ENDPOINTS = [
      "title_fa": "ویرایش سرویس", "desc_fa": "سرویس را با شناسه سرویس ویرایش می‌کند. فقط فیلدهای ارسالی تغییر می‌کنند.", "desc_en": "Edits a service by service code. Only the fields you send are changed.", "title_en": "Update service",
      "request": {"bandwidth_mbps": 200}, "response": {"service_code": "S100"}},
     {"method": "POST", "path": "/api/v1/services/{service_code}/add-traffic/",
-     "permission": "services.add_traffic", "title_fa": "اضافه کردن ترافیک (خرید جدید)", "desc_fa": "ترافیک بر حسب گیگابایت به سرویس اضافه می‌شود و هر فراخوانی یک خرید جدید ثبت می‌کند. سرویس مسدود ترافیک نمی‌گیرد؛ سرویس محدود بعد از اضافه شدن با شل رفع محدودی همان دستگاه فعال می‌شود.", "desc_en": "Adds traffic in gigabytes; every call records a new purchase. A blocked service receives no traffic; a limited service is reactivated with its device unlimit shell right after the add.",
+     "permission": "services.add_traffic", "title_fa": "اضافه کردن ترافیک (خرید جدید)", "desc_fa": "ترافیک بر حسب GiB به سرویس اضافه می‌شود و هر فراخوانی یک خرید جدید ثبت می‌کند. سرویس مسدود ترافیک نمی‌گیرد؛ سرویس محدود بعد از اضافه شدن با شل رفع محدودی همان دستگاه فعال می‌شود.", "desc_en": "Adds traffic in GiB; every call records a new purchase. A blocked service receives no traffic; a limited service is reactivated with its device unlimit shell right after the add.",
      "title_en": "Add traffic (new purchase)", "request": {"gb": 100},
-     "response": {"id": 1, "gb": 100, "display": {"value": 100, "unit": "GB"}, "source": "api"}},
+     "response": {"id": 1, "gb": 100, "display": {"value": 100, "unit": "GiB"}, "source": "api"}},
     {"method": "POST", "path": "/api/v1/services/{service_code}/limit/",
      "permission": "services.control", "title_fa": "محدودسازی دستی سرویس", "desc_fa": "سرویس را دستی محدود می‌کند و شل محدودسازی همان دستگاه اجرا می‌شود.", "desc_en": "Manually limits the service and runs that device's limit shell.",
      "title_en": "Manually limit service", "request": {},
@@ -47,7 +47,7 @@ ENDPOINTS = [
      "response": {"service_code": "S100", "status": "active", "execution_status": "success"}},
     {"method": "GET", "path": "/api/v1/charts/?service=&customer=&range=30d",
      "permission": "charts.read", "title_fa": "داده نمودار", "desc_fa": "داده نمودار ترافیک برای یک سرویس یا مشتری در بازه زمانی.", "desc_en": "Traffic chart data for a service or customer over a time range.", "desc_fa": "داده نمودار ترافیک برای یک سرویس یا مشتری در بازه زمانی.", "desc_en": "Traffic chart data for a service or customer over a time range.", "title_en": "Chart data",
-     "request": None, "response": {"labels": [], "series": [{"name": "total", "data": [], "data_gb": [], "display_data": [], "unit": "GB"}]}},
+     "request": None, "response": {"labels": [], "series": [{"name": "total", "data": [], "data_gb": [], "display_data": [], "unit": "GiB"}]}},
     {"method": "GET", "path": "/api/v1/purchases/?service=&customer=",
      "permission": "purchases.read", "title_fa": "ترافیک‌های خریداری‌شده", "desc_fa": "ترافیک‌های خریداری‌شده هر سرویس یا هر مشتری، با فیلتر service و customer.", "desc_en": "Purchased traffic per service or customer, filtered by service and customer.", "desc_fa": "ترافیک‌های خریداری‌شده هر سرویس یا هر مشتری، با فیلتر service و customer.", "desc_en": "Purchased traffic per service or customer, filtered by service and customer.",
      "title_en": "Purchased traffic", "request": None,
@@ -81,8 +81,8 @@ ERRORS = [
     ("429", "درخواست‌ها بیش از حد مجاز است؛ کمی بعد دوباره تلاش کنید.", "Too many requests; retry later."),
 ]
 NOTES = {
-    "fa": "پاسخ خطا به شکل {detail, fields} برمی‌گردد و لیست‌ها صفحه‌بندی‌شده‌اند: {count, next, previous, results}. واحد نمایش ترافیک بایت، کیلوبایت، مگابایت، گیگابایت و ترابایت است و دقیقاً 1000 گیگابایت برابر 1 ترابایت است.",
-    "en": "Errors are returned as {detail, fields} and lists are paginated: {count, next, previous, results}. Traffic display units are B/KB/MB/GB/TB and exactly 1000 GB equals 1 TB.",
+    "fa": "پاسخ خطا به شکل {detail, fields} برمی‌گردد و لیست‌ها صفحه‌بندی‌شده‌اند: {count, next, previous, results}. واحد نمایش ترافیک دقیقاً مثل NetFlow است: B، KiB، MiB، GiB و TiB و دقیقاً 1024 GiB برابر 1 TiB است؛ محاسبه و ذخیره با بایت خام و بدون گرد کردن انجام می‌شود.",
+    "en": "Errors are returned as {detail, fields} and lists are paginated: {count, next, previous, results}. Traffic display units match NetFlow exactly: B/KiB/MiB/GiB/TiB and exactly 1024 GiB equals 1 TiB; storage and calculation use exact raw bytes with no rounding.",
 }
 
 LANGUAGES = ["curl", "Python", "JavaScript", "TypeScript", "PHP", "Java", "C#", "Go", "Ruby",

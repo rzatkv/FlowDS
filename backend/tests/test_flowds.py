@@ -518,11 +518,11 @@ class FlowDSTests(TestCase):
             self.assertTrue(r.content.startswith(b"%PDF"))
             self.assertGreater(len(r.content), 20000)  # full docs, not methods only
 
-    # traffic units: decimal B/KB/MB/GB/TB, 1000 GB = 1 TB
+    # traffic units: binary B/KiB/MiB/GiB/TiB like NetFlow, 1024 GiB = 1 TiB
     @patch("core.common.sshutil.run_commands")
     def test_service_monthly_traffic_gb_input_and_display(self, mock_run):
         mock_run.return_value = (True, "login\nexit\n", "")
-        gb = 1000 ** 3
+        gb = 1024 ** 3
         r = self.client.post("/api/v1/services/", {
             "service_code": "SG", "server_name": "srv-g", "ip_addresses": "192.168.1.1/24",
             "interface_type": "vlan", "interface_name": "10", "bandwidth_mbps": 100,
@@ -531,40 +531,40 @@ class FlowDSTests(TestCase):
         self.assertEqual(r.status_code, 201)
         self.assertEqual(r.data["monthly_traffic_bytes"], int(1.5 * gb))
         self.assertEqual(r.data["monthly_traffic_gb"], 1.5)
-        self.assertEqual(r.data["monthly_display"], {"value": 1.5, "unit": "GB"})
+        self.assertEqual(r.data["monthly_display"], {"value": 1.5, "unit": "GiB"})
         self.assertEqual(r.data["used_display"], {"value": 0, "unit": "B"})
         # under 1 GB usage -> MB; over -> GB
         service = Service.objects.get(service_code="SG")
-        service.used_bytes = 500 * 1000 ** 2
+        service.used_bytes = 500 * 1024 ** 2
         service.save(update_fields=["used_bytes"])
         r = self.client.get(f"/api/v1/services/{service.id}/")
-        self.assertEqual(r.data["used_gb"], 0.5)
-        self.assertEqual(r.data["used_display"], {"value": 500.0, "unit": "MB"})
-        self.assertEqual(r.data["remaining_display"], {"value": 1.0, "unit": "GB"})
+        self.assertEqual(r.data["used_gb"], 0.48828125)
+        self.assertEqual(r.data["used_display"], {"value": 500.0, "unit": "MiB"})
+        self.assertEqual(r.data["remaining_display"], {"value": 1.01, "unit": "GiB"})
         # fractional GB via PATCH, invalid GB rejected
         r = self.client.patch(f"/api/v1/services/{service.id}/",
                               {"monthly_traffic_gb": 0.25}, format="json")
-        self.assertEqual(r.data["monthly_display"], {"value": 250.0, "unit": "MB"})
+        self.assertEqual(r.data["monthly_display"], {"value": 256.0, "unit": "MiB"})
         r = self.client.patch(f"/api/v1/services/{service.id}/",
                               {"monthly_traffic_gb": -1}, format="json")
         self.assertEqual(r.status_code, 400)
         self.assertIn("monthly_traffic_gb", r.data["fields"])
 
     def test_add_traffic_gb_staff_and_public(self):
-        gb = 1000 ** 3
+        gb = 1024 ** 3
         service = self.make_service()
         r = self.client.post(f"/api/v1/services/{service.id}/add-traffic/",
                              {"gb": 0.5}, format="json")
         self.assertEqual(r.status_code, 201)
         self.assertEqual(r.data["bytes"], gb // 2)
         self.assertEqual(r.data["gb"], 0.5)
-        self.assertEqual(r.data["display"], {"value": 500.0, "unit": "MB"})
+        self.assertEqual(r.data["display"], {"value": 512.0, "unit": "MiB"})
         raw = self._api_key(["services.add_traffic"])
         r = APIClient().post(f"/api/v1/services/{service.service_code}/add-traffic/",
                              {"gb": 2}, format="json", HTTP_AUTHORIZATION=f"Bearer {raw}")
         self.assertEqual(r.status_code, 201)
         self.assertEqual(r.data["gb"], 2.0)
-        self.assertEqual(r.data["display"], {"value": 2.0, "unit": "GB"})
+        self.assertEqual(r.data["display"], {"value": 2.0, "unit": "GiB"})
         service.refresh_from_db()
         self.assertEqual(service.extra_traffic_bytes, gb // 2 + 2 * gb)
         r = self.client.post(f"/api/v1/services/{service.id}/add-traffic/",
@@ -573,25 +573,41 @@ class FlowDSTests(TestCase):
         self.assertIn("gb", r.data["fields"])
 
     def test_stats_and_report_gb(self):
-        gb = 1000 ** 3
+        gb = 1024 ** 3
         self.make_service(monthly_traffic_bytes=2 * gb, used_bytes=gb // 2)
         r = self.client.get("/api/v1/stats/cards/")
         self.assertEqual(r.data["top_consumer"]["gb"], 0.5)
-        self.assertEqual(r.data["top_consumer"]["display"], {"value": 500.0, "unit": "MB"})
+        self.assertEqual(r.data["top_consumer"]["display"], {"value": 512.0, "unit": "MiB"})
         r = self.client.get("/api/v1/stats/charts/?kind=total&range=7d")
         series = r.data["series"][0]
         self.assertIn("data_gb", series)
-        self.assertIn(series["unit"], ("B", "KB", "MB", "GB", "TB"))
+        self.assertIn(series["unit"], ("B", "KiB", "MiB", "GiB", "TiB"))
         self.assertIn("display_data", series)
         r = self.client.get("/api/v1/reports/services/?format=txt&lang=en")
         text = r.content.decode("utf-8")
-        self.assertIn("B/KB/MB/GB/TB", text)
-        self.assertIn("2 GB", text)
-        self.assertIn("500 MB", text)
+        self.assertIn("B/KiB/MiB/GiB/TiB", text)
+        self.assertIn("2 GiB", text)
+        self.assertIn("512 MiB", text)
         r = self.client.get("/api/v1/reports/services/?format=txt&lang=fa")
         text = r.content.decode("utf-8")
-        self.assertIn("گیگابایت", text)
-        self.assertIn("مگابایت", text)
+        self.assertIn("GiB", text)
+        self.assertIn("MiB", text)
+
+    def test_traffic_exact_gib_like_netflow_no_rounding(self):
+        from core.units import bytes_to_gb, display, format_traffic, gb_to_bytes
+        gib = 1024 ** 3
+        # NetFlow 7.74 GiB must show 7.74 GiB here, never 8.3 GB.
+        raw = round(7.74 * gib)
+        self.assertEqual(display(raw), {"value": 7.74, "unit": "GiB"})
+        self.assertEqual(format_traffic(raw), "7.74 GiB")
+        self.assertEqual(format_traffic(raw, "en"), "7.74 GiB")
+        # Raw-byte conversion is exact, no rounding anywhere.
+        self.assertEqual(bytes_to_gb(raw), raw / gib)
+        self.assertEqual(bytes_to_gb(1), 1 / gib)
+        self.assertEqual(gb_to_bytes(7.74), raw)
+        self.assertEqual(display(1024 * gib), {"value": 1.0, "unit": "TiB"})
+        service = self.make_service(monthly_traffic_bytes=3 * gib, used_bytes=gib)
+        self.assertEqual(service.percent_used, 100.0 / 3)
 
     def test_settings_secrets_write_only(self):
         r = self.client.patch("/api/v1/settings/", {"sms_provider": "ippanel",
@@ -881,6 +897,83 @@ class FlowDSTests(TestCase):
         self.assertEqual(out["last_collected_at"], anchor.isoformat())
         self.monitor.refresh_from_db()
         self.assertEqual(self.monitor.last_collected_at, anchor)
+
+    def test_service_limited_automatically_at_100_percent(self):
+        from core import tasks
+        from core.models import Execution, TrafficAlert
+
+        # 8 GiB cap, usage reaches exactly 100% on collection: the limit
+        # shell runs and the service becomes limited with NO TrafficAlert
+        # configured at all (that dependency was why it stayed active).
+        gib = 1024 ** 3
+        service = self.make_service(monthly_traffic_bytes=8 * gib, used_bytes=0)
+        shell = Shell.objects.create(device=self.device, name="limit",
+                                     body="interface %interface_name%\nshutdown")
+        DeviceOperations.objects.create(device=self.device, limit_shell=shell)
+        self.assertEqual(TrafficAlert.objects.count(), 0)
+        item = {"interface": service.full_interface, "upload_bytes": 0,
+                "download_bytes": 8 * gib, "total_bytes": 8 * gib}
+        with patch("core.tasks.nfsen.collect_batch", return_value=[item]), \
+                patch("core.common.sshutil.run_commands",
+                      return_value=(True, "ok", "")) as run:
+            out = tasks.collect_monitor(self.monitor)
+        service.refresh_from_db()
+        self.assertEqual(service.used_bytes, 8 * gib)
+        self.assertEqual(service.status, "limited")
+        self.assertEqual(out["limited"], 1)
+        run.assert_called_once()
+        self.assertTrue(Execution.objects.filter(operation="limit", status="success").exists())
+        # next collection does not re-run the limit shell
+        with patch("core.tasks.nfsen.collect_batch", return_value=[item]), \
+                patch("core.common.sshutil.run_commands",
+                      return_value=(True, "ok", "")) as run:
+            tasks.collect_monitor(self.monitor)
+        run.assert_not_called()
+        service.refresh_from_db()
+        self.assertEqual(service.status, "limited")
+
+    def test_exhausted_active_service_limited_by_alert_evaluation(self):
+        from core import tasks
+
+        # Already at 100% and still active (the reported state): the
+        # periodic evaluation limits it even with no alert configured.
+        service = self.make_service(monthly_traffic_bytes=1000, used_bytes=1000)
+        with patch("core.common.sshutil.run_commands", return_value=(True, "ok", "")):
+            tasks.evaluate_alerts_now()
+        service.refresh_from_db()
+        self.assertEqual(service.status, "limited")
+        # under the cap: untouched
+        other = self.make_service(service_code="S2", interface_name="2.1350",
+                                  monthly_traffic_bytes=1000, used_bytes=999)
+        tasks.evaluate_alerts_now()
+        other.refresh_from_db()
+        self.assertEqual(other.status, "active")
+
+    def test_collect_anchor_exact_no_drift_and_queues(self):
+        from datetime import timedelta
+
+        from django.conf import settings
+        from django.utils import timezone
+
+        from core import tasks
+
+        # dispatch check never queues behind a long collection
+        self.assertEqual(settings.CELERY_TASK_ROUTES[
+            "core.tasks.collect_due_monitors"]["queue"], "scheduler")
+        self.assertEqual(settings.CELERY_TASK_ROUTES[
+            "core.tasks.collect_monitor_task"]["queue"], "collect")
+        # tick lands 0.9s after the exact due time: anchor is the due time
+        # itself, so the next cycle is due exactly one interval later
+        self.monitor.collect_interval_minutes = 3
+        last = timezone.now() - timedelta(minutes=3, seconds=0.9)
+        self.monitor.last_collected_at = last
+        self.monitor.save()
+        with patch.object(tasks.collect_monitor_task, "delay") as delay:
+            self.assertEqual(tasks.collect_due_monitors()["due"], [self.monitor.id])
+        self.monitor.refresh_from_db()
+        self.assertEqual(self.monitor.last_collected_at, last + timedelta(minutes=3))
+        self.assertEqual(delay.call_args[0][1],
+                         (last + timedelta(minutes=3)).isoformat())
 
     def test_customer_name_english_capitalised(self):
         from core.names import normalize_customer_name

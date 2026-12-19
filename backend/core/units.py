@@ -1,60 +1,72 @@
-"""Traffic units: decimal display (Reza, 2026-12-19).
+"""Traffic units: binary, exactly like NetFlow/NfSen (Reza, 2026-12-19).
 
-B, KB, MB, GB, TB with decimal thresholds: exactly 1000 GB = 1 TB
-(and 1000 B = 1 KB, 1000 KB = 1 MB, 1000 MB = 1 GB). Storage and
-NfSen collection stay in bytes; only presentation/conversion is decimal.
+B, KiB, MiB, GiB, TiB with binary thresholds: 1024 KiB = 1 MiB,
+1024 MiB = 1 GiB, 1024 GiB = 1 TiB. NetFlow shows GiB, so the panel
+shows GiB too: 7.74 GiB on NetFlow is 7.74 GiB here, never 8.3 GB.
+Storage, NfSen collection and every calculation stay in exact raw
+bytes with no rounding; only the displayed headline matches NetFlow's
+two-decimal presentation. The *_gb API field names are kept for
+compatibility, but their values are GiB.
 """
-import math
+from decimal import Decimal
 
-KB = 1000
-MB = 1000 ** 2
-GB = 1000 ** 3
-TB = 1000 ** 4
-UNITS = [("TB", TB), ("GB", GB), ("MB", MB), ("KB", KB), ("B", 1)]
+KIB = 1024
+MIB = 1024 ** 2
+GIB = 1024 ** 3
+TIB = 1024 ** 4
+# Compatibility aliases (values are binary now).
+KB, MB, GB, TB = KIB, MIB, GIB, TIB
+UNITS = [("TiB", TIB), ("GiB", GIB), ("MiB", MIB), ("KiB", KIB), ("B", 1)]
 
 
 def bytes_to_gb(value):
-    return round(int(value or 0) / GB, 4)
+    """Exact GiB value of raw bytes; no rounding."""
+    return int(value or 0) / GIB
 
 
 def bytes_to_mb(value):
-    return round(int(value or 0) / MB, 3)
+    """Exact MiB value of raw bytes; no rounding."""
+    return int(value or 0) / MIB
 
 
 def display(value):
-    """{value, unit} with decimal thresholds; 1000 GB shows as 1 TB."""
+    """{value, unit} with binary thresholds, NetFlow-style two decimals.
+
+    1024 GiB shows as 1 TiB. The underlying byte count is never
+    rounded; this is presentation only, identical to NetFlow.
+    """
     amount = int(value or 0)
     for unit, size in UNITS:
         if abs(amount) >= size:
-            return {"value": round(amount / size, 3), "unit": unit}
+            return {"value": round(amount / size, 2), "unit": unit}
     return {"value": 0, "unit": "B"}
 
 
 def format_traffic(value, lang="fa"):
     shown = display(value)
     number = f"{shown['value']:g}"
-    if lang == "fa":
-        unit = {"B": "بایت", "KB": "کیلوبایت", "MB": "مگابایت",
-                "GB": "گیگابایت", "TB": "ترابایت"}[shown["unit"]]
-        return f"{number} {unit}"
     return f"{number} {shown['unit']}"
 
 
 def gb_to_bytes(gb):
-    """Validate a GB amount (fractional allowed) and convert to bytes."""
+    """Validate a GiB amount (fractional allowed) and convert to bytes.
+
+    Uses Decimal so the entered amount converts exactly; the result
+    is whole bytes because storage is bytes.
+    """
     if isinstance(gb, bool):
         raise ValueError("gb must be a number")
     try:
-        number = float(gb)
-    except (TypeError, ValueError):
+        number = Decimal(str(gb))
+    except Exception:
         raise ValueError("gb must be a number") from None
-    if not math.isfinite(number) or number < 0:
+    if not number.is_finite() or number < 0:
         raise ValueError("gb must be a non-negative number")
-    return int(round(number * GB))
+    return int((number * GIB).to_integral_value())
 
 
 def parse_traffic_amount(data):
-    """Add-traffic input: `gb` (preferred) or legacy `bytes`.
+    """Add-traffic input: `gb` (GiB, preferred) or legacy `bytes`.
 
     Returns (amount_bytes, error_field); error_field is None on success.
     """

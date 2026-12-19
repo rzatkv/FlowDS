@@ -492,12 +492,20 @@ step "Building frontend"
 log "Installing frontend dependencies and building Angular"
 cd "${APP_DIR}/frontend"
 runuser -u "${APP_USER}" -- npm ci --no-audit --no-fund
-runuser -u "${APP_USER}" -- npx ng build --configuration production
+# npm run build (NOT npx ng build): the prebuild script materialises the
+# PWA PNG icons from their .b64 sources; bypassing it shipped a manifest
+# whose icons 404ed, so the app could never be installed.
+runuser -u "${APP_USER}" -- npm run build -- --configuration production
 DIST_DIR=""
 for cand in "${APP_DIR}/frontend/dist/flowds/browser" "${APP_DIR}/frontend/dist/flowds" "${APP_DIR}/frontend/dist/browser" "${APP_DIR}/frontend/dist"; do
     if [ -f "${cand}/index.html" ]; then DIST_DIR="${cand}"; break; fi
 done
 [ -n "${DIST_DIR}" ] || die "Frontend build output not found (frontend/dist)."
+# PWA must really be live: manifest, service worker and install icons.
+for pwa_file in manifest.webmanifest ngsw-worker.js ngsw.json icons/icon-192.png icons/icon-512.png; do
+    [ -s "${DIST_DIR}/${pwa_file}" ] || die "PWA file missing from build output: ${pwa_file}"
+done
+log "PWA manifest, service worker and install icons present in build output."
 rsync -a --delete "${DIST_DIR}/" "${WWW_ROOT}/"
 chown -R "${APP_USER}:${APP_USER}" "${WWW_ROOT}"
 cd "${BASE_DIR}"
@@ -506,14 +514,19 @@ tick
 step "Installing services"
 # ----------------------------------------------------------------- systemd
 log "Installing systemd services"
-for unit in flowds-web flowds-celery flowds-celery-beat; do
+for unit in flowds-web flowds-celery flowds-scheduler flowds-celery-beat; do
     sed "s|__APP_DIR__|${APP_DIR}|g" "${APP_DIR}/deploy/systemd/${unit}.service" \
         > "/etc/systemd/system/${unit}.service"
     chmod 644 "/etc/systemd/system/${unit}.service"
 done
 systemctl daemon-reload
-systemctl enable flowds-web flowds-celery flowds-celery-beat >/dev/null
-systemctl restart flowds-web flowds-celery flowds-celery-beat
+systemctl enable flowds-web flowds-celery flowds-scheduler flowds-celery-beat >/dev/null
+# Drop Celery beat's persistent schedule: it can keep an old tick interval
+# alive across repairs, which made collection run at the wrong period.
+rm -f /var/lib/flowds/celerybeat-schedule /var/lib/flowds/celerybeat-schedule.db \
+      /var/lib/flowds/celerybeat-schedule.dat /var/lib/flowds/celerybeat-schedule.bak \
+      /var/lib/flowds/celerybeat-schedule.dir
+systemctl restart flowds-web flowds-celery flowds-scheduler flowds-celery-beat
 
 tick
 step "Configuring Nginx"
@@ -588,7 +601,7 @@ tick
 step "Verifying installation"
 # ------------------------------------------------------------------ verify
 log "Final verification"
-for svc in flowds-web flowds-celery flowds-celery-beat nginx; do
+for svc in flowds-web flowds-celery flowds-scheduler flowds-celery-beat nginx; do
     systemctl is-active --quiet "${svc}" || die "Service ${svc} is not active: systemctl status ${svc}"
     log "Service ${svc}: active"
 done
@@ -603,6 +616,17 @@ log "Backend health: ${HEALTH}"
 NGINX_HEALTH="$(curl -fsS -H "Host: ${DOMAIN:-localhost}" "http://127.0.0.1/health/" 2>/dev/null || true)"
 [ -n "${NGINX_HEALTH}" ] || die "No health response from Nginx."
 log "Nginx health: ${NGINX_HEALTH}"
+for pwa_path in /manifest.webmanifest /ngsw-worker.js /icons/icon-192.png /icons/icon-512.png; do
+    [ -s "${WWW_ROOT}${pwa_path}" ] || die "PWA file missing from web root: ${pwa_path}"
+    if [ -n "${DOMAIN}" ] && [ -d "/etc/letsencrypt/live/${DOMAIN}" ]; then
+        curl -fsSk -o /dev/null --resolve "${DOMAIN}:443:127.0.0.1" "https://${DOMAIN}${pwa_path}" \
+            || die "PWA file not served by Nginx: ${pwa_path}"
+    else
+        curl -fsS -o /dev/null -H "Host: ${DOMAIN:-localhost}" "http://127.0.0.1${pwa_path}" \
+            || die "PWA file not served by Nginx: ${pwa_path}"
+    fi
+done
+log "PWA manifest, service worker and icons are served by Nginx."
 SERVER_HDR="$(curl -sI -H "Host: ${DOMAIN:-localhost}" "http://127.0.0.1/" | grep -i '^server:' || true)"
 case "${SERVER_HDR}" in
     *[0-9]*.[0-9]*|*Ubuntu*|*Debian*|*CentOS*|*AlmaLinux*)

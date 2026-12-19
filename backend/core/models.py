@@ -201,7 +201,7 @@ class Service(TimeStamped):
 
     @property
     def percent_used(self):
-        return round(self.used_bytes * 100.0 / self.total_bytes, 2) if self.total_bytes else 0.0
+        return self.used_bytes * 100.0 / self.total_bytes if self.total_bytes else 0.0
 
     @property
     def full_interface(self):

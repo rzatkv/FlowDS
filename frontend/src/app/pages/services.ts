@@ -50,7 +50,7 @@ interface ChartData {
 
 
 const PAGE_SIZE = 20;
-const UNIT_BYTES = { GB: 1000 ** 3 };
+const UNIT_BYTES = { GiB: 1024 ** 3 };
 const INTERFACE_NAME_RE = /^[0-9]+([/.][0-9]+)*$/;
 const ENGLISH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
@@ -224,11 +224,11 @@ const ENGLISH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
             @if (err('bandwidth_mbps')) { <span class="field-error">{{ err('bandwidth_mbps') }}</span> }
           </div>
           <div class="field">
-            <label>{{ i18n.t('کل ترافیک ماهیانه (گیگابایت)', 'Total monthly traffic (GB)') }}</label>
+            <label>{{ i18n.t('کل ترافیک ماهیانه (GiB)', 'Total monthly traffic (GiB)') }}</label>
             <div style="display:flex;gap:8px">
               <input class="input" type="number" min="0" step="any" dir="ltr" style="flex:1;min-width:0"
                      [(ngModel)]="form.monthly_amount" [class.invalid]="err('monthly_traffic_bytes')">
-              <span class="badge">{{ i18n.t('گیگابایت', 'GB') }}</span>
+              <span class="badge">{{ i18n.t('GiB', 'GiB') }}</span>
             </div>
             @if (monthlyBytes() > 0) {
               <span class="muted">{{ i18n.bytes(monthlyBytes()) }}</span>
@@ -312,11 +312,11 @@ const ENGLISH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
         }
         <div class="form-grid">
           <div class="field">
-            <label>{{ i18n.t('مقدار ترافیک (گیگابایت)', 'Traffic amount (GB)') }}</label>
+            <label>{{ i18n.t('مقدار ترافیک (GiB)', 'Traffic amount (GiB)') }}</label>
             <div style="display:flex;gap:8px">
               <input class="input" type="number" min="0" step="any" dir="ltr" style="flex:1;min-width:0"
                      [(ngModel)]="trafficForm.amount" [class.invalid]="trafficErr('bytes')">
-              <span class="badge">{{ i18n.t('گیگابایت', 'GB') }}</span>
+              <span class="badge">{{ i18n.t('GiB', 'GiB') }}</span>
             </div>
             @if (trafficBytes() > 0) {
               <span class="muted">{{ i18n.bytes(trafficBytes()) }}</span>
@@ -491,13 +491,13 @@ export class ServicesPage {
   monthlyBytes(): number {
     const amount = this.form.monthly_amount;
     if (amount === null || !Number.isFinite(amount) || amount <= 0) return 0;
-    return Math.round(amount * UNIT_BYTES.GB);
+    return Math.round(amount * UNIT_BYTES.GiB);
   }
 
   trafficBytes(): number {
     const amount = this.trafficForm.amount;
     if (amount === null || !Number.isFinite(amount) || amount <= 0) return 0;
-    return Math.round(amount * UNIT_BYTES.GB);
+    return Math.round(amount * UNIT_BYTES.GiB);
   }
 
   openAdd(): void {
@@ -530,7 +530,7 @@ export class ServicesPage {
       interface_name: s.interface_name,
       bandwidth_mbps: s.bandwidth_mbps,
       monthly_amount: s.monthly_traffic_gb ?? (s.monthly_traffic_bytes
-        ? Math.round((s.monthly_traffic_bytes / UNIT_BYTES.GB) * 1000) / 1000
+        ? s.monthly_traffic_bytes / UNIT_BYTES.GiB
         : null),
       traffic_calc: s.traffic_calc,
       device: s.device,

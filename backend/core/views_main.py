@@ -585,9 +585,9 @@ class CustomersReportView(APIView):
         return _report_response(p.get("format", "pdf"), lang,
                                 "گزارش مشتریان", "Customers Report",
                                 ["شناسه مشتری", "نام و نام خانوادگی", "نام شرکت", "ایمیل", "شماره همراه",
-                                 "تعداد سرویس", "مصرف ترافیک (گیگابایت/مگابایت)", "تاریخ ثبت (شمسی)"],
+                                 "تعداد سرویس", "مصرف ترافیک (GiB)", "تاریخ ثبت (شمسی)"],
                                 ["Customer Code", "Full Name", "Company", "Email", "Phone", "Services",
-                                 "Used Traffic (B/KB/MB/GB/TB)", "Created (Gregorian)"], rows)
+                                 "Used Traffic (B/KiB/MiB/GiB/TiB)", "Created (Gregorian)"], rows)
 
 
 class ServicesReportView(APIView):
@@ -611,10 +611,10 @@ class ServicesReportView(APIView):
         return _report_response(p.get("format", "pdf"), lang,
                                 "گزارش سرویس‌ها", "Services Report",
                                 ["شناسه سرویس", "نام سرور", "مشتری", "اینترفیس", "پهنای باند",
-                                 "کل ترافیک (گیگابایت/مگابایت)", "مصرف (گیگابایت/مگابایت)",
-                                 "باقی‌مانده (گیگابایت/مگابایت)", "درصد مصرف", "وضعیت", "تاریخ ثبت (شمسی)"],
+                                 "کل ترافیک (GiB)", "مصرف (GiB)",
+                                 "باقی‌مانده (GiB)", "درصد مصرف", "وضعیت", "تاریخ ثبت (شمسی)"],
                                 ["Service Code", "Server", "Customer", "Interface", "Bandwidth",
-                                 "Total Traffic (B/KB/MB/GB/TB)", "Used (B/KB/MB/GB/TB)", "Remaining (B/KB/MB/GB/TB)",
+                                 "Total Traffic (B/KiB/MiB/GiB/TiB)", "Used (B/KiB/MiB/GiB/TiB)", "Remaining (B/KiB/MiB/GiB/TiB)",
                                  "Percent", "Status", "Created (Gregorian)"], rows)
 
 
