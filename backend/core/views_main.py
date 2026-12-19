@@ -334,6 +334,8 @@ class ServiceViewSet(BaseViewSet):
         amount, error_field = parse_traffic_amount(request.data)
         if error_field:
             return error_response(request, "traffic_amount_invalid", 400, field=error_field)
+        if service.status == "blocked":
+            return error_response(request, "service_blocked", 400)
         purchase = TrafficPurchase.objects.create(
             service=service, customer=service.customer, bytes=amount,
             note=str(request.data.get("note", "")), added_by=request.user.username,
