@@ -100,8 +100,19 @@ def test_and_show_version(device):
                 output += _read(channel, 1.5)
                 continue
             break
-        channel.send("exit\n")
         parsed = parse_show_version(output)
+        if not parsed["hostname"]:
+            channel.send("show hostname\n")
+            host_out = _read(channel, 1.5)
+            output += host_out
+            for line in host_out.splitlines():
+                line = line.strip()
+                if not line or "show hostname" in line or line.endswith(("#", ">")):
+                    continue
+                m = re.search(r"[Hh]ostname[:\s]+(\S+)", line)
+                parsed["hostname"] = m.group(1) if m else line.split()[0]
+                break
+        channel.send("exit\n")
         return {"ok": True, "output": output, "error": "", **parsed}
     except Exception as exc:
         return {"ok": False, "output": "", "error": str(exc), "model": "", "hostname": "", "os_version": ""}
