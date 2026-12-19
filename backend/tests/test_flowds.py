@@ -777,6 +777,21 @@ class FlowDSTests(TestCase):
         self.assertEqual(r.data["fields"]["api_key"],
                          [MESSAGES["monitor_field_invalid"]["ko"]])
 
+    @patch("core.views_main.collect_monitor")
+    def test_force_collect_endpoint(self, mock_collect):
+        monitor = Monitor.objects.create(device_name="Cisco7606", nfsen_ip="10.0.0.2")
+        mock_collect.return_value = {"services": 3, "updated": 2,
+                                     "last_collected_at": "2026-12-19T17:00:00+03:30"}
+        r = self.client.post(f"/api/v1/monitors/{monitor.id}/collect/", {}, format="json")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.data["ok"])
+        self.assertEqual(r.data["updated"], 2)
+        mock_collect.assert_called_once()
+        mock_collect.side_effect = RuntimeError("unauthorized (HTTP 401)")
+        r = self.client.post(f"/api/v1/monitors/{monitor.id}/collect/", {}, format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("unauthorized", r.data["diagnostic"])
+
     def test_customer_name_english_capitalised(self):
         from core.names import normalize_customer_name
         self.assertEqual(normalize_customer_name("رضا کریمی"), "Reza Karimi")

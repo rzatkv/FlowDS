@@ -270,12 +270,18 @@ class MonitorViewSet(BaseViewSet):
 
     @action(detail=True, methods=["post"], url_path="collect")
     def collect(self, request, pk=None):
+        """Force collection now, ignoring the collect interval."""
         monitor = self.get_object()
         try:
             result = collect_monitor(monitor)
         except Exception as exc:
+            log("admin", request.user.username,
+                f"force collect monitor {monitor.device_name} failed", str(exc)[:500], request)
             return error_response(request, "collect_failed", 400, diagnostic=str(exc))
-        return Response({"ok": True, **result})
+        log("admin", request.user.username,
+            f"force collect monitor {monitor.device_name}",
+            f"{result.get('updated', 0)}/{result.get('services', 0)} services", request)
+        return Response({"ok": True, **ok_detail(request, "collect_success"), **result})
 
     def destroy(self, request, *args, **kwargs):
         monitor = self.get_object()

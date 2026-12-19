@@ -3,7 +3,7 @@ import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http'
 import { Observable, catchError, throwError } from 'rxjs';
 import { I18n } from './i18n';
 
-export interface ApiError { detail: string; fields: Record<string, string[]>; status: number }
+export interface ApiError { detail: string; diagnostic?: string; fields: Record<string, string[]>; status: number }
 export interface Paged<T> { count: number; next: string | null; previous: string | null; results: T[] }
 export interface Toast { id: number; kind: 'ok' | 'err' | 'info'; text: string }
 
@@ -52,7 +52,7 @@ export function localizeBackendMessage(msg: string, i18n: I18n): string {
 
 export function toApiError(err: unknown, i18n: I18n): ApiError {
   if (err instanceof HttpErrorResponse) {
-    const body = (err.error ?? {}) as { detail?: string; fields?: Record<string, string[]> };
+    const body = (err.error ?? {}) as { detail?: string; diagnostic?: string; fields?: Record<string, string[]> };
     const fields: Record<string, string[]> = {};
     for (const [k, msgs] of Object.entries(body.fields ?? {})) {
       fields[k] = (msgs ?? []).map((m) => localizeBackendMessage(String(m), i18n));
@@ -60,6 +60,7 @@ export function toApiError(err: unknown, i18n: I18n): ApiError {
     const firstField = Object.values(fields).flat()[0];
     return {
       status: err.status,
+      diagnostic: body.diagnostic ? String(body.diagnostic) : undefined,
       fields,
       detail: (body.detail ? localizeBackendMessage(body.detail, i18n) : '') || firstField || (err.status === 0
         ? i18n.t('ارتباط با سرور برقرار نشد.', 'Could not reach the server.')

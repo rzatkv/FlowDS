@@ -15,6 +15,10 @@ interface Monitor {
 interface MonitorTestResult {
   ok: boolean; output?: string | null; error?: string | null; detail?: string | null;
 }
+interface CollectResult {
+  ok: boolean; detail?: string | null; services?: number; updated?: number;
+  last_collected_at?: string | null; error?: string | null;
+}
 interface Purchase {
   id: number; service: number | string | null; service_code: string | null;
   server_name: string | null; customer: number | string | null; bytes: number;
@@ -107,6 +111,12 @@ const EMPTY_CHART: ChartData = { labels: [], series: [] };
                 <button type="button" class="btn btn-sm" (click)="testConfirm.set(m)">
                   <app-icon name="test" [size]="16" />{{ i18n.t('تست اتصال', 'Test connection') }}
                 </button>
+                <button type="button" class="btn btn-sm" [disabled]="collectBusyId() === m.id"
+                        (click)="runCollect(m)">
+                  <app-icon name="download" [size]="16" />{{ collectBusyId() === m.id
+                    ? i18n.t('در حال جمع‌آوری…', 'Collecting…')
+                    : i18n.t('جمع‌آوری اجباری', 'Force collect') }}
+                </button>
                 <button type="button" class="btn btn-sm" (click)="openEdit(m)">
                   <app-icon name="edit" [size]="16" />{{ i18n.d('edit') }}
                 </button>
@@ -190,6 +200,27 @@ const EMPTY_CHART: ChartData = { labels: [], series: [] };
     </div>
   </app-modal>
 
+  <app-modal [open]="collectOpen()" [title]="i18n.t('نتیجه جمع‌آوری اجباری', 'Force collection result')"
+             [wide]="true" (close)="collectOpen.set(false)">
+    @if (collectBusyId() !== null) {
+      <div class="empty">{{ i18n.t('در حال جمع‌آوری از سرور…', 'Collecting from server…') }}</div>
+    } @else if (collectResult(); as r) {
+      <p><span class="badge" [class.ok]="r.ok" [class.bad]="!r.ok">
+        {{ r.ok ? i18n.t('جمع‌آوری انجام شد', 'Collection completed') : i18n.t('جمع‌آوری ناموفق', 'Collection failed') }}
+      </span></p>
+      @if (r.ok) {
+        <p>{{ i18n.t('سرویس‌های به‌روزشده:', 'Updated services:') }}
+          <strong>{{ i18n.num(r.updated ?? 0) }}</strong>
+          {{ i18n.t('از', 'of') }} <strong>{{ i18n.num(r.services ?? 0) }}</strong></p>
+        <p>{{ i18n.t('آخرین جمع‌آوری:', 'Last collected:') }} {{ i18n.date(r.last_collected_at) }}</p>
+      }
+      @if (r.error || r.detail) { <p class="field-error">{{ r.error || r.detail }}</p> }
+    }
+    <div style="display:flex;justify-content:flex-end;margin-top:20px">
+      <button type="button" class="btn" (click)="collectOpen.set(false)">{{ i18n.d('close') }}</button>
+    </div>
+  </app-modal>
+
   <app-confirm-delete [open]="!!deleteTarget()" [expected]="deleteTarget()?.device_name ?? ''" [busy]="deleteBusy()"
                       (close)="deleteTarget.set(null)" (confirm)="confirmDelete()" />
   `,
@@ -218,6 +249,9 @@ export class MonitorsPage {
   testOpen = signal(false);
   testBusy = signal(false);
   testResult = signal<MonitorTestResult | null>(null);
+  collectBusyId = signal<number | null>(null);
+  collectOpen = signal(false);
+  collectResult = signal<CollectResult | null>(null);
 
   deleteTarget = signal<Monitor | null>(null);
   deleteBusy = signal(false);
@@ -330,6 +364,26 @@ export class MonitorsPage {
       error: (err: ApiError) => {
         this.testResult.set({ ok: false, error: err.detail });
         this.testBusy.set(false);
+        this.load();
+      },
+    });
+  }
+
+  runCollect(m: Monitor): void {
+    if (this.collectBusyId() !== null) return;
+    this.collectResult.set(null);
+    this.collectBusyId.set(m.id);
+    this.collectOpen.set(true);
+    this.api.post<CollectResult>(`monitors/${m.id}/collect/`, {}, false).subscribe({
+      next: (res) => {
+        this.collectResult.set(res);
+        this.collectBusyId.set(null);
+        this.toasts.ok(this.i18n.t('جمع‌آوری اجباری انجام شد.', 'Force collection completed.'));
+        this.load();
+      },
+      error: (err: ApiError) => {
+        this.collectResult.set({ ok: false, error: err.diagnostic || err.detail });
+        this.collectBusyId.set(null);
         this.load();
       },
     });

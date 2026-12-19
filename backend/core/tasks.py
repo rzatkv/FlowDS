@@ -26,7 +26,8 @@ def collect_monitor(monitor):
     if not services:
         monitor.last_collected_at = timezone.now()
         monitor.save(update_fields=["last_collected_at"])
-        return {"services": 0}
+        return {"services": 0, "updated": 0,
+                "last_collected_at": monitor.last_collected_at.isoformat()}
     interfaces = sorted({s.full_interface for s in services})
     month_start = jalali_month_start()
     results = nfsen.collect_batch(monitor, interfaces, month_start.isoformat(),
@@ -35,10 +36,12 @@ def collect_monitor(monitor):
     for item in results:
         name = item.get("interface") or item.get("name") or ""
         by_iface[name] = item
+    updated = 0
     for service in services:
         item = by_iface.get(service.full_interface)
         if not item:
             continue
+        updated += 1
         upload = int(item.get("upload_bytes") or 0)
         download = int(item.get("download_bytes") or 0)
         total = int(item.get("total_bytes") or upload + download)
@@ -52,7 +55,8 @@ def collect_monitor(monitor):
     monitor.last_collected_at = timezone.now()
     monitor.save(update_fields=["last_collected_at"])
     log("system", "system", f"collect monitor {monitor.device_name}", f"{len(services)} services")
-    return {"services": len(services)}
+    return {"services": len(services), "updated": updated,
+            "last_collected_at": monitor.last_collected_at.isoformat()}
 
 
 @shared_task
