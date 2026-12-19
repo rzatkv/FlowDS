@@ -29,7 +29,7 @@ const WIDGET_DEFS: { id: string; icon: string; fa: string; en: string; link?: st
 const DEFAULT_LAYOUT: WidgetLayout[] = WIDGET_DEFS.map((d, i) => ({
   id: d.id, x: (i % 2) * 6,
   y: i < 2 ? 0 : 2 + Math.floor((i - 2) / 2),
-  w: 6, h: i < 2 ? 2 : 1, visible: true, v: 6,
+  w: 6, h: i < 2 ? 2 : 1, visible: true, v: 7,
 }));
 
 @Component({
@@ -334,8 +334,8 @@ export class DashboardPage implements OnInit, OnDestroy {
       const next = list.map((w) => {
         const item = byId.get(w.id);
         return item
-          ? { ...w, x: item.x ?? w.x, y: item.y ?? w.y, w: item.w ?? w.w, h: item.h ?? w.h, v: 6 }
-          : { ...w, v: 6 };
+          ? { ...w, x: item.x ?? w.x, y: item.y ?? w.y, w: item.w ?? w.w, h: item.h ?? w.h, v: 7 }
+          : { ...w, v: 7 };
       });
       localStorage.setItem('flowds-dashboard-layout', JSON.stringify(next));
       return next;
@@ -458,7 +458,7 @@ export class DashboardPage implements OnInit, OnDestroy {
         if (a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h) corrupt = true;
       }
     }
-    const versioned = normalized.every((w) => w.v === 5 || w.v === 6);
+    const versioned = normalized.every((w) => w.v === 7);
     if (corrupt || (!versioned && visible.length !== DEFAULT_LAYOUT.length)) {
       return DEFAULT_LAYOUT.map((d) => ({ ...d }));
     }
