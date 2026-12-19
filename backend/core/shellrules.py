@@ -2,12 +2,12 @@
 import re
 
 ALLOWED_FIRST = {
-    "interface", "description", "ip", "ipv6", "no", "bandwidth", "service-policy",
+    "interface", "description", "shutdown", "shut", "ip", "ipv6", "no", "bandwidth", "service-policy",
     "traffic-shape", "rate-limit", "encapsulation", "switchport", "mtu", "duplex",
     "speed", "negotiation", "load-interval", "carrier-delay", "dampening", "exit", "end",
 }
 FORBIDDEN_TOKENS = {
-    "reload", "shutdown", "router", "configure", "write", "copy", "erase", "delete",
+    "reload", "router", "configure", "write", "copy", "erase", "delete",
     "format", "boot", "hostname", "username", "enable", "line", "vty", "aaa",
     "snmp-server", "access-list", "route-map", "crypto", "key", "password", "secret",
     "service", "logging", "ntp", "clock", "banner", "privilege", "route",
@@ -41,7 +41,6 @@ def validate_shell(body):
             or any(t in FORBIDDEN_TOKENS for t in tokens)
             or first not in ALLOWED_FIRST
         )
-        # 'no shutdown' etc still forbidden because shutdown token present
         if forbidden:
             errors.append({"line": lineno, "text": text, "reason": FORBIDDEN_MSG})
     return {"ok": not errors, "errors": errors}

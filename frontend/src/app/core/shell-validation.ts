@@ -4,13 +4,13 @@
 export interface ShellLineError { line: number; text: string; reason: 'forbidden' | 'non-english' }
 
 export const ALLOWED_FIRST_WORDS = new Set([
-  'interface', 'description', 'ip', 'ipv6', 'no', 'bandwidth', 'service-policy',
+  'interface', 'description', 'shutdown', 'shut', 'ip', 'ipv6', 'no', 'bandwidth', 'service-policy',
   'traffic-shape', 'rate-limit', 'encapsulation', 'switchport', 'mtu', 'duplex',
   'speed', 'negotiation', 'load-interval', 'carrier-delay', 'dampening', 'exit', 'end',
 ]);
 
 export const FORBIDDEN_ANYWHERE = [
-  'reload', 'shutdown', 'ip route', 'router', 'configure', 'write', 'copy', 'erase',
+  'reload', 'ip route', 'router', 'configure', 'write', 'copy', 'erase',
   'delete', 'format', 'boot', 'hostname', 'username', 'enable', 'line', 'vty', 'aaa',
   'snmp-server', 'access-list', 'route-map', 'crypto', 'key', 'password', 'secret',
   'service', 'logging', 'ntp', 'clock', 'banner', 'privilege',
