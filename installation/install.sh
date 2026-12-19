@@ -324,6 +324,7 @@ if [ ! -f "${ENV_FILE}" ]; then
 FLOWDS_SECRET_KEY=${SECRET_KEY}
 FLOWDS_DEBUG=0
 FLOWDS_ALLOWED_HOSTS=${ALLOWED}
+FLOWDS_DOMAIN=${DOMAIN}
 FLOWDS_DB_NAME=flowds
 FLOWDS_DB_USER=flowds
 FLOWDS_DB_PASSWORD=${DB_PASS}
@@ -340,6 +341,12 @@ EOF
     umask 022
 else
     log "Existing config file kept (repair/reinstall does not change secrets)."
+    if [ -z "${DOMAIN}" ]; then
+        DOMAIN="$(sed -n 's/^FLOWDS_DOMAIN=//p' "${ENV_FILE}" | head -n1)"
+    fi
+    if [ -n "${DOMAIN}" ] && ! grep -q "^FLOWDS_DOMAIN=" "${ENV_FILE}"; then
+        printf 'FLOWDS_DOMAIN=%s\n' "${DOMAIN}" >> "${ENV_FILE}"
+    fi
     if [ -n "${DOMAIN}" ] && ! grep -q "^FLOWDS_ALLOWED_HOSTS=.*${DOMAIN}" "${ENV_FILE}"; then
         sed -i "s|^FLOWDS_ALLOWED_HOSTS=|FLOWDS_ALLOWED_HOSTS=${DOMAIN},|" "${ENV_FILE}"
     fi
@@ -534,6 +541,10 @@ if [ -d /etc/nginx/sites-available ]; then
     rm -f /etc/nginx/flowds-site.conf
 else
     mv /etc/nginx/flowds-site.conf /etc/nginx/conf.d/flowds.conf
+fi
+if have getenforce && [ "$(getenforce 2>/dev/null)" = "Enforcing" ] && have setsebool; then
+    setsebool -P httpd_can_network_connect 1 || true
+    log "SELinux: allowed Nginx proxy connections"
 fi
 nginx -t
 systemctl enable nginx >/dev/null 2>&1 || true
