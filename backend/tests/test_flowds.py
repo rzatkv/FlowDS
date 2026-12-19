@@ -158,6 +158,10 @@ class FlowDSTests(TestCase):
                 elif cmd == "end":
                     state["mode"] = "exec"
                     state["pending"] = "Router1#"
+                elif cmd == "copy running-config startup-config" and state["mode"] == "exec":
+                    state["pending"] = "Destination filename [startup-config]? "
+                elif cmd == "" and state["mode"] == "exec":
+                    state["pending"] = "Building configuration...\r\n[OK]\r\nRouter1#"
                 elif cmd == "exit":
                     state["pending"] = ""
                 elif state["mode"] in ("config", "config-if"):
@@ -188,7 +192,31 @@ class FlowDSTests(TestCase):
         self.assertTrue(ok, log)
         self.assertEqual(error, "")
         self.assertEqual(sent, ["configure terminal", "interface Port-channel2.1351",
-                                "description srv-1", "end", "exit"])
+                                "description srv-1", "end",
+                                "copy running-config startup-config", "", "exit"])
+
+    def test_save_config_wr_fallback(self):
+        sent, pending = [], {"data": ""}
+
+        class Channel:
+            def send(self, data):
+                cmd = data.strip()
+                sent.append(cmd)
+                pending["data"] = ("% Invalid input detected at '^' marker.\r\nRouter1#"
+                                   if cmd.startswith("copy")
+                                   else "Building configuration...\r\n[OK]\r\nRouter1#")
+
+            def recv_ready(self):
+                return bool(pending["data"])
+
+            def recv(self, _size):
+                data, pending["data"] = pending["data"], ""
+                return data.encode()
+
+        with patch("core.sshutil.time.sleep"):
+            ok, error = sshutil._save_config(Channel(), [])
+        self.assertTrue(ok, error)
+        self.assertEqual(sent, ["copy running-config startup-config", "wr"])
 
     @patch("core.views_main.sshutil.test_and_show_version")
     def test_device_create_parses(self, mock_test):

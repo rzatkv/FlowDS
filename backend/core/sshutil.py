@@ -85,6 +85,36 @@ def _send(channel, log_parts, command, wait=1.2):
     return output
 
 
+def _save_config(channel, log_parts):
+    """Persist running-config after a shell: copy running-config
+    startup-config, pressing Enter at the destination prompt some devices
+    show, and falling back to ``wr`` on devices that only accept that.
+    Returns (ok, error)."""
+    for command in ("copy running-config startup-config", "wr"):
+        output = _send(channel, log_parts, command, wait=2.0)
+        for _ in range(30):
+            if "estination filename" in output or "[startup-config]" in output:
+                # Device asks where to save: accept the default with Enter.
+                channel.send("\n")
+                log_parts.append("\n")
+                output = _read(channel, 2.0)
+                log_parts.append(output)
+                continue
+            if any(pat in output for pat in ERROR_PATTERNS):
+                break
+            if "[OK]" in output or output.rstrip().endswith("#"):
+                return True, ""
+            output = _read(channel, 1.0)
+            log_parts.append(output)
+            if not output:
+                break
+        if not any(pat in output for pat in ERROR_PATTERNS) and "[OK]" in "".join(log_parts):
+            return True, ""
+    error = "could not save configuration (copy running-config startup-config / wr failed)"
+    log_parts.append(error + "\n")
+    return False, error
+
+
 def run_commands(device, commands, config_mode=False):
     """Execute line by line; stop on first error. Returns (ok, full_log, error).
 
@@ -129,8 +159,14 @@ def run_commands(device, commands, config_mode=False):
                 channel.send("exit\n")
                 log_parts.append(_read(channel, 0.5))
                 return False, "".join(log_parts), output.strip()
-        if config_mode and not (commands and commands[-1].strip().lower() == "end"):
-            _send(channel, log_parts, "end", wait=0.5)
+        if config_mode:
+            if not (commands and commands[-1].strip().lower() == "end"):
+                _send(channel, log_parts, "end", wait=0.5)
+            saved, save_error = _save_config(channel, log_parts)
+            if not saved:
+                channel.send("exit\n")
+                log_parts.append(_read(channel, 0.5))
+                return False, "".join(log_parts), save_error
         channel.send("exit\n")
         log_parts.append(_read(channel, 0.5))
         return True, "".join(log_parts), ""
