@@ -2,7 +2,6 @@ import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Api, ApiError, Paged, Toasts } from '../core/api';
 import { I18n } from '../core/i18n';
-import { MatProgressBar } from '@angular/material/progress-bar';
 import { Icon } from '../shared/icon';
 import { DatePicker } from '../shared/date-picker';
 import { ChartCard, ChartKind, ConfirmDelete, Modal, Pager } from '../shared/ui';
@@ -59,7 +58,7 @@ const ENGLISH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 @Component({
   selector: 'app-services-page',
   standalone: true,
-  imports: [FormsModule, Icon, Modal, ConfirmDelete, Pager, MatProgressBar],
+  imports: [FormsModule, Icon, Modal, ConfirmDelete, Pager ],
   template: `
     <div class="page">
       <div class="page-head">
@@ -144,9 +143,11 @@ const ENGLISH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
                   <td><bdi dir="ltr">{{ i18n.bytes(s.monthly_traffic_bytes) }}</bdi></td>
                   <td style="min-width:170px">
                     <div><bdi dir="ltr">{{ i18n.bytes(s.used_bytes) }} / {{ remainingText(s) }}</bdi></div>
-                    <mat-progress-bar mode="determinate" [value]="pct(s)"
-                                      class="flowds-progress" />
-                    <span class="muted">{{ i18n.num(pctText(s)) }}{{ i18n.t('٪', '%') }}</span>
+                    <div class="usage-bar" role="progressbar" [attr.aria-valuenow]="pct(s)" aria-valuemin="0" aria-valuemax="100">
+                      <span class="usage-fill" [class.warn]="pct(s) >= 70 && pct(s) < 90" [class.full]="pct(s) >= 90"
+                            [style.width.%]="pct(s)"></span>
+                    </div>
+                    <span class="usage-pct">{{ i18n.num(pctText(s)) }}{{ i18n.t('٪', '%') }}</span>
                   </td>
                   <td><span class="badge" [class]="statusClass(s.status)">{{ statusLabel(s.status) }}</span></td>
                   <td>
@@ -690,7 +691,7 @@ export class ServicesPage {
 @Component({
   selector: 'app-service-control-page',
   standalone: true,
-  imports: [FormsModule, Icon, Pager, DatePicker, MatProgressBar],
+  imports: [FormsModule, Icon, Pager, DatePicker ],
   template: `
     <div class="page">
       <div class="page-head">
@@ -758,9 +759,11 @@ export class ServicesPage {
                   <td><bdi dir="ltr">{{ i18n.bytes(s.monthly_traffic_bytes) }}</bdi></td>
                   <td style="min-width:170px">
                     <div><bdi dir="ltr">{{ i18n.bytes(s.used_bytes) }} / {{ remainingText(s) }}</bdi></div>
-                    <mat-progress-bar mode="determinate" [value]="pct(s)"
-                                      class="flowds-progress" />
-                    <span class="muted">{{ i18n.num(pct(s).toFixed(1)) }}{{ i18n.t('٪', '%') }}</span>
+                    <div class="usage-bar" role="progressbar" [attr.aria-valuenow]="pct(s)" aria-valuemin="0" aria-valuemax="100">
+                      <span class="usage-fill" [class.warn]="pct(s) >= 70 && pct(s) < 90" [class.full]="pct(s) >= 90"
+                            [style.width.%]="pct(s)"></span>
+                    </div>
+                    <span class="usage-pct">{{ i18n.num(pct(s).toFixed(1)) }}{{ i18n.t('٪', '%') }}</span>
                   </td>
                   <td><span class="badge" [class]="statusClass(s.status)">{{ statusLabel(s.status) }}</span></td>
                 </tr>

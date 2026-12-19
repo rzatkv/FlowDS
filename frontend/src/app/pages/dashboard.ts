@@ -29,7 +29,7 @@ const WIDGET_DEFS: { id: string; icon: string; fa: string; en: string; link?: st
 const DEFAULT_LAYOUT: WidgetLayout[] = WIDGET_DEFS.map((d, i) => ({
   id: d.id, x: (i % 2) * 6,
   y: i < 2 ? 0 : 2 + Math.floor((i - 2) / 2),
-  w: 6, h: i < 2 ? 2 : 1, visible: true, v: 5,
+  w: 6, h: i < 2 ? 2 : 1, visible: true, v: 6,
 }));
 
 @Component({
@@ -300,7 +300,7 @@ export class DashboardPage implements OnInit, OnDestroy {
       // would make our button handle undraggable.
       draggable: { cancel: 'input,textarea,select,option' },
       rtl: document.dir === 'rtl',
-      mode: 'top',
+      mode: 'float',
       columnOpts: {
         breakpoints: [{ w: 900, c: 1, layout: 'list' }],
         breakpointForWindow: true,
@@ -311,6 +311,7 @@ export class DashboardPage implements OnInit, OnDestroy {
     el.classList.add('grid-ready');
     this.grid = grid;
     this.gridKey = key;
+    this.syncGridPositions();
     const persist = (): void => this.persistGridLayout();
     grid.on('dragstop', persist);
     grid.on('resizestop', persist);
@@ -321,18 +322,28 @@ export class DashboardPage implements OnInit, OnDestroy {
     this.grid = null;
   }
 
-  private persistGridLayout(): void {
-    if (!this.grid) return;
+  private syncGridPositions(): void {
+    if (!this.grid || window.innerWidth <= 900) return;
     const items = this.grid.save(false) as GridStackWidget[];
-    // In the 1-column mobile layout x/w are rewritten by GridStack;
-    // never persist those over the desktop layout.
-    if (window.innerWidth <= 900) return;
-    for (const item of items) {
-      if (!item.id) continue;
-      this.updateLayout(String(item.id), {
-        x: item.x ?? 0, y: item.y ?? 0, w: item.w ?? 6, h: item.h ?? 2,
+    if (!items.length) return;
+    const byId = new Map(items.filter((i) => i.id).map((i) => [String(i.id), i]));
+    // One atomic update of every visible widget's real position, so the
+    // saved layout always matches what is on screen. Hidden widgets keep
+    // their own entry untouched; nothing is dropped.
+    this.layout.update((list) => {
+      const next = list.map((w) => {
+        const item = byId.get(w.id);
+        return item
+          ? { ...w, x: item.x ?? w.x, y: item.y ?? w.y, w: item.w ?? w.w, h: item.h ?? w.h, v: 6 }
+          : { ...w, v: 6 };
       });
-    }
+      localStorage.setItem('flowds-dashboard-layout', JSON.stringify(next));
+      return next;
+    });
+  }
+
+  private persistGridLayout(): void {
+    this.syncGridPositions();
     this.saveLayout();
   }
 
@@ -355,10 +366,37 @@ export class DashboardPage implements OnInit, OnDestroy {
   }
 
   toggleVisible(id: string): void {
-    this.updateLayout(id, { visible: !this.layoutOf(id).visible });
+    const showing = !this.layoutOf(id).visible;
+    // 1) Capture the exact on-screen positions first, then release the
+    //    DOM from GridStack BEFORE Angular adds/removes the widget node.
+    //    Destroying after the DOM change let GridStack drop/shuffle a
+    //    different widget.
+    this.syncGridPositions();
+    this.grid?.destroy(false);
+    this.grid = null;
+    this.gridKey = '';
+    this.gridEl?.nativeElement.classList.remove('grid-ready');
+    // 2) Toggle only this widget. When showing, if its old spot is now
+    //    occupied, place it in the first free slot instead of overlapping
+    //    (overlap made GridStack push another widget out of sight).
+    const patch: Partial<WidgetLayout> = { visible: showing };
+    if (showing) {
+      const me = this.layoutOf(id);
+      const others = this.layout().filter((w) => w.visible && w.id !== id);
+      const overlaps = (x: number, y: number): boolean => others.some((o) =>
+        x < o.x + o.w && o.x < x + me.w && y < o.y + o.h && o.y < y + me.h);
+      if (overlaps(me.x, me.y)) {
+        outer: for (let y = 0; y <= 40; y++) {
+          for (const x of [0, 6]) {
+            if (x + me.w <= 12 && !overlaps(x, y)) { patch.x = x; patch.y = y; break outer; }
+          }
+        }
+      }
+    }
+    this.updateLayout(id, patch);
     this.saveLayout();
-    // DOM gains/loses a widget node: rebuild GridStack over the new set.
-    requestAnimationFrame(() => this.initGrid(true));
+    // 3) Rebuild GridStack over exactly the nodes Angular rendered.
+    requestAnimationFrame(() => requestAnimationFrame(() => this.initGrid(true)));
   }
 
 
@@ -368,7 +406,7 @@ export class DashboardPage implements OnInit, OnDestroy {
       const next = found
         ? list.map((w) => (w.id === id ? { ...w, ...patch } : w))
         : [...list, { ...this.layoutOf(id), ...patch }];
-      next.forEach((w) => { w.v = 4; });
+      next.forEach((w) => { w.v = 6; });
       localStorage.setItem('flowds-dashboard-layout', JSON.stringify(next));
       return next;
     });
@@ -420,7 +458,7 @@ export class DashboardPage implements OnInit, OnDestroy {
         if (a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h) corrupt = true;
       }
     }
-    const versioned = normalized.every((w) => w.v === 5);
+    const versioned = normalized.every((w) => w.v === 5 || w.v === 6);
     if (corrupt || (!versioned && visible.length !== DEFAULT_LAYOUT.length)) {
       return DEFAULT_LAYOUT.map((d) => ({ ...d }));
     }

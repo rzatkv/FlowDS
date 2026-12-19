@@ -427,13 +427,14 @@ html{-webkit-text-size-adjust:100%}
   font-family:inherit;font-weight:600;max-width:min(560px,calc(100vw - 36px))}
 .mat-mdc-snack-bar-container.flowds-toast-ok{border-inline-start-color:var(--success)}
 .mat-mdc-snack-bar-container.flowds-toast-err{border-inline-start-color:var(--danger)}
-.mat-mdc-progress-bar.flowds-progress{
-  --mdc-linear-progress-active-indicator-color:var(--accent);
-  --mdc-linear-progress-track-color:var(--surface-2);
-  height:10px;border-radius:999px;overflow:hidden;margin:6px 0;
+/* Usage percent bar (LMP style): plain track + fill, colour by level. */
+.usage-bar{height:10px;border-radius:999px;background:var(--surface-2);overflow:hidden;margin:6px 0;
   box-shadow:inset 0 2px 5px rgba(20,18,60,.12)}
-.mat-mdc-progress-bar.flowds-progress .mdc-linear-progress__bar-inner{
-  border-top-width:10px;border-color:var(--accent)}
+.usage-fill{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,var(--success,#16a34a),#22c55e);
+  transition:width .3s ease}
+.usage-fill.warn{background:linear-gradient(90deg,#f59e0b,#fbbf24)}
+.usage-fill.full{background:linear-gradient(90deg,var(--danger,#dc2626),#f43f5e)}
+.usage-pct{font-weight:800;color:var(--text);font-size:13px}
 .mat-mdc-snack-bar-container.flowds-toast .mdc-snackbar__surface{
   background:var(--glass);color:var(--text);border-radius:16px;box-shadow:none}
 .mat-mdc-snack-bar-container.flowds-toast .mdc-snackbar__label{color:var(--text)}

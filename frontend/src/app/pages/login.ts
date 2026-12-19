@@ -6,7 +6,6 @@ import { Auth, StaffUser } from '../core/auth';
 import { I18n, Lang, SUPPORTED_LANGS } from '../core/i18n';
 import { Theme, ThemeMode } from '../core/theme';
 import { Icon } from '../shared/icon';
-import { Login3d } from '../shared/login-3d';
 import { Modal } from '../shared/ui';
 
 interface LoginResult { access?: string; refresh?: string; user?: StaffUser; requires_2fa?: boolean; challenge?: string }
@@ -28,13 +27,9 @@ declare global {
 @Component({
   selector: 'app-login',
   standalone: true,
-  imports: [FormsModule, Icon, Modal, Login3d],
+  imports: [FormsModule, Icon, Modal],
   template: `
   <main class="login-container">
-    <div class="login-orbs" aria-hidden="true">
-      <app-login-3d />
-      <span class="login-orb login-orb-1"></span><span class="login-orb login-orb-2"></span><span class="login-orb login-orb-3"></span>
-    </div>
     <div class="login-top">
       <div class="seg" role="group" [attr.aria-label]="i18n.d('language')">
         @for (l of langs; track l.code) {
@@ -54,16 +49,10 @@ declare global {
       <section class="login-hero">
         <div class="hero-logo" aria-hidden="true"><img src="logo.svg" alt="" width="96" height="96"></div>
         <h1>FlowDS</h1>
-        <p class="hero-slide">{{ slides[slide()] }}</p>
-        <div class="hero-dots">
-          @for (s of slides; track $index) {
-            <button type="button" [class.active]="slide() === $index" (click)="slide.set($index)"
-                    [attr.aria-label]="i18n.num($index + 1)"></button>
-          }
-        </div>
+        <p class="hero-slide">{{ slides[0] }}</p>
       </section>
 
-      <section class="login-card glass login-anim">
+      <section class="login-card glass">
         <h2>{{ i18n.t('ورود پرسنل', 'Staff Sign In') }}</h2>
         <div class="tabs" role="tablist">
           <button type="button" class="tab-btn" [class.active]="tab() === 'password'" (click)="tab.set('password')">
@@ -208,11 +197,6 @@ declare global {
   styles: [`
     .login-container{position:relative;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;
       background:var(--hero-gradient);overflow:hidden;padding:76px 16px 32px}
-    .login-orbs{position:absolute;inset:0;overflow:hidden;pointer-events:none}
-    .login-orb{position:absolute;border-radius:50%;filter:blur(70px);opacity:.55;will-change:transform}
-    .login-orb-1{width:420px;height:420px;background:var(--accent);top:-120px;inset-inline-start:-80px;animation:drift 18s ease-in-out infinite alternate}
-    .login-orb-2{width:360px;height:360px;background:var(--accent-2);bottom:-140px;inset-inline-end:-60px;animation:drift 22s ease-in-out infinite alternate-reverse}
-    .login-orb-3{width:220px;height:220px;background:#8ed8ff;top:55%;inset-inline-start:55%;opacity:.35;animation:drift 15s ease-in-out infinite alternate}
     @keyframes drift{from{transform:translate3d(0,0,0) scale(1)}to{transform:translate3d(40px,-30px,0) scale(1.12)}}
     .login-top{position:absolute;top:16px;inset-inline:16px;display:flex;justify-content:space-between;gap:12px;z-index:2;flex-wrap:wrap}
     .seg{display:flex;flex-wrap:wrap;gap:4px;padding:4px;border-radius:14px;background:var(--glass);backdrop-filter:blur(14px);border:1px solid var(--glass-border)}
@@ -220,15 +204,14 @@ declare global {
     .seg button.active{background:var(--accent-gradient);color:#fff}
     .login-layout{position:relative;z-index:1;display:flex;align-items:center;flex-wrap:wrap;gap:48px;width:100%;max-width:1020px;justify-content:center}
     .login-hero{flex:1 1 360px;max-width:460px;color:#fff;text-shadow:0 2px 18px rgba(20,16,60,.35)}
-    .hero-logo{width:84px;height:84px;margin-bottom:18px;filter:drop-shadow(0 14px 28px rgba(20,16,60,.35));animation:float 6s ease-in-out infinite alternate}
+    .hero-logo{width:84px;height:84px;margin-bottom:18px;filter:drop-shadow(0 14px 28px rgba(20,16,60,.35));}
     @keyframes float{from{transform:translateY(0) rotate(-2deg)}to{transform:translateY(-10px) rotate(2deg)}}
     .login-hero h1{font-size:52px;margin:0 0 10px;font-weight:900;letter-spacing:.5px}
-    .hero-slide{font-size:22px;line-height:1.6;font-weight:700;min-height:72px;margin:0;animation:page-in .5s ease both}
+    .hero-slide{font-size:22px;line-height:1.6;font-weight:700;min-height:72px;margin:0;}
     .hero-dots{display:flex;gap:8px;margin-top:16px}
     .hero-dots button{width:10px;height:10px;border-radius:999px;border:none;padding:0;background:rgba(255,255,255,.45);transition:width .3s,background .3s}
     .hero-dots button.active{width:28px;background:#fff}
     .login-card{flex:0 1 440px;width:100%;border-radius:28px;padding:30px 28px;background:var(--glass)}
-    .login-anim{animation:rise .55s cubic-bezier(.22,1,.36,1) both}
     @keyframes rise{from{opacity:0;transform:translateY(16px) scale(.98)}to{opacity:1;transform:none}}
     .login-card h2{margin:0 0 14px;font-size:23px;font-weight:900}
     form{display:flex;flex-direction:column;gap:15px}
@@ -290,8 +273,7 @@ declare global {
     .seg button{transition:background .2s,color .2s,transform .15s}
     .seg button:hover{transform:translateY(-1px)}
     .seg button.active{box-shadow:0 8px 20px color-mix(in srgb,var(--accent) 45%,transparent)}
-    .login-error{border-radius:15px;padding:12px 16px;box-shadow:0 10px 26px rgba(220,38,38,.16);
-      animation:login-shake .4s ease both}
+    .login-error{border-radius:15px;padding:12px 16px;box-shadow:0 10px 26px rgba(220,38,38,.16);}
     @keyframes login-shake{0%,100%{transform:none}25%{transform:translateX(4px)}75%{transform:translateX(-4px)}}
     .link-btn{transition:color .15s,opacity .15s}
     .link-btn:hover{text-decoration:underline;text-underline-offset:4px}
@@ -323,7 +305,6 @@ export class LoginPage implements OnInit {
   forgotStep = signal(1);
   settings = signal<PublicSettings | null>(null);
   captchaSvg = signal<string | null>(null);
-  slide = signal(0);
 
   username = ''; password = ''; remember = false; captcha = ''; captchaId = '';
   code2fa = ''; private challenge = '';
@@ -342,7 +323,6 @@ export class LoginPage implements OnInit {
 
   ngOnInit(): void {
     if (this.auth.loggedIn) { void this.router.navigate(['/dashboard']); return; }
-    setInterval(() => this.slide.update((s) => (s + 1) % 3), 5000);
     this.api.get<PublicSettings>('settings/', {}, false).subscribe({
       next: (raw) => {
         const s: PublicSettings = { ...raw,
