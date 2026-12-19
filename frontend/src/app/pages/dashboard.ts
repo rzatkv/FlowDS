@@ -157,9 +157,10 @@ const DEFAULT_LAYOUT: WidgetLayout[] = WIDGET_DEFS.map((d, i) => ({
     :host ::ng-deep .widget .chart-wrap{height:100%;min-height:220px}
     :host ::ng-deep .widget .chart-box{height:100%;min-height:220px;width:100%}
     .widget-head{display:flex;align-items:center;gap:8px;margin-bottom:12px;min-width:0;flex:none}
-    .widget-head h3{margin:0;font-size:15.5px;font-weight:900;flex:1;min-width:0;line-height:1.5;overflow-wrap:anywhere}
+    .widget-head h3{margin:0;font-size:15.5px;font-weight:900;flex:0 1 auto;min-width:0;line-height:1.5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .widget-head .btn{flex:none}
     .widget-icon{width:40px;height:40px;border-radius:13px;display:grid;place-items:center;background:var(--accent-gradient);color:#fff;flex:none}
-    .spacer{flex:1}
+    .spacer{flex:1 1 0;min-width:0}
     .collapse-btn app-icon{display:block;transition:transform .2s}
     .collapse-btn.is-collapsed app-icon{transform:rotate(180deg)}
     .widget.is-collapsed .widget-head{margin-bottom:0}
@@ -191,12 +192,12 @@ const DEFAULT_LAYOUT: WidgetLayout[] = WIDGET_DEFS.map((d, i) => ({
       .summary-box{padding:12px;gap:10px;border-radius:18px}
       .summary-icon{width:36px;height:36px;border-radius:12px}
       .summary-text p{font-size:20px}
-      .widget-head{flex-wrap:nowrap;gap:4px}
-      .widget-head h3{flex:1 1 auto;font-size:13.5px;font-weight:700;overflow-wrap:normal}
+      .widget-head{flex-wrap:nowrap;gap:2px}
+      .widget-head h3{flex:0 1 auto;font-size:13px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
       .widget-head .spacer{display:none}
-      .widget-icon{width:34px;height:34px;border-radius:11px}
-      .widget-head .icon-btn{width:32px;height:32px;border-radius:10px}
-      .widget-head .btn-sm{padding:6px 8px;font-size:12px}
+      .widget-icon{width:30px;height:30px;border-radius:10px}
+      .widget-head .icon-btn{width:27px;height:27px;min-height:27px;border-radius:9px}
+      .widget-head .btn-sm{padding:3px 5px;min-height:27px;font-size:11.5px}
     }
   `],
 })
