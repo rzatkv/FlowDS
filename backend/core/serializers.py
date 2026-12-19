@@ -29,7 +29,7 @@ def validate_avatar(file):
     if file is None:
         return None
     if file.size > 2 * 1024 * 1024:
-        raise serializers.ValidationError("عکس کاربری باید حداکثر ۲ مگابایت باشد")
+        raise serializers.ValidationError("عکس کاربری باید حداکثر 2 مگابایت باشد")
     head = file.read(12)
     file.seek(0)
     ok = head.startswith(b"\x89PNG") or head.startswith(b"\xff\xd8\xff") or (

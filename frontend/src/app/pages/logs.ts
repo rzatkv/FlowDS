@@ -59,9 +59,9 @@ const COLUMN_DEFS: Column[] = [
           <select class="input" [value]="status" (change)="status = $any($event.target).value; page = 1; load()"
                   [attr.aria-label]="i18n.t('کد وضعیت', 'Status code')">
             <option value="">{{ i18n.t('همه وضعیت‌ها', 'All statuses') }}</option>
-            <option value="2xx">{{ i18n.t('موفق (۲xx)', 'Success (2xx)') }}</option>
-            <option value="4xx">{{ i18n.t('خطای کاربر (۴xx)', 'Client error (4xx)') }}</option>
-            <option value="5xx">{{ i18n.t('خطای سرور (۵xx)', 'Server error (5xx)') }}</option>
+            <option value="2xx">{{ i18n.t('موفق (2xx)', 'Success (2xx)') }}</option>
+            <option value="4xx">{{ i18n.t('خطای کاربر (4xx)', 'Client error (4xx)') }}</option>
+            <option value="5xx">{{ i18n.t('خطای سرور (5xx)', 'Server error (5xx)') }}</option>
           </select>
         }
       </div>

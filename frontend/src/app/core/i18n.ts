@@ -78,10 +78,23 @@ export const DICT: Record<string, { fa: string; en: string }> = {
 };
 
 
+/** Latin digits (0-9) everywhere, Persian pages included — with ONE
+ *  exception: calendar numbers (days, month, year) stay Persian in fa,
+ *  see I18n.calNum. */
 const LOCALES: Record<Lang, string> = {
-  fa: 'fa-IR', en: 'en-GB', zh: 'zh-CN', ja: 'ja-JP',
-  ko: 'ko-KR', ar: 'ar-EG', ru: 'ru-RU', fr: 'fr-FR',
+  fa: 'fa-IR-u-nu-latn', en: 'en-GB', zh: 'zh-CN', ja: 'ja-JP',
+  ko: 'ko-KR', ar: 'ar-EG-u-nu-latn', ru: 'ru-RU', fr: 'fr-FR',
 };
+
+/** Persian/Arabic-Indic digits -> Latin 0-9; everything else untouched. */
+export function latinDigits(text: string): string {
+  return text.replace(/[۰-۹٠-٩]/g, (c) => String('۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩'.indexOf(c) % 10));
+}
+
+/** Latin/Arabic-Indic digits -> Persian ۰-۹; everything else untouched. */
+export function persianDigits(text: string): string {
+  return latinDigits(text).replace(/[0-9]/g, (c) => '۰۱۲۳۴۵۶۷۸۹'[Number(c)]);
+}
 
 @Injectable({ providedIn: 'root' })
 export class I18n {
@@ -139,8 +152,8 @@ export class I18n {
   t(fa: string, en: string): string {
     const lang = this.lang();
     const override = this.overrides()[lang]?.[en];
-    if (override) return override;
-    if (lang === 'fa') return fa;
+    if (override) return lang === 'fa' || lang === 'ar' ? latinDigits(override) : override;
+    if (lang === 'fa') return latinDigits(fa);
     if (lang === 'en') return en;
     return TRANSLATIONS[lang]?.[en] ?? en;
   }
@@ -151,12 +164,18 @@ export class I18n {
     return this.t(entry.fa, entry.en);
   }
 
-  /** Localized digits: Persian in fa, Arabic-Indic in ar, Latin elsewhere. */
+  /** Digits are always Latin 0-9, on Persian pages too (phone, ids,
+   *  amounts, traffic, dates, pagination — everything except the
+   *  calendar itself, which uses calNum). */
   num(value: number | string): string {
-    const s = String(value);
-    if (this.lang() === 'fa') return s.replace(/[0-9]/g, (c) => '۰۱۲۳۴۵۶۷۸۹'[Number(c)]);
-    if (this.lang() === 'ar') return s.replace(/[0-9]/g, (c) => '٠١٢٣٤٥٦٧٨٩'[Number(c)]);
-    return s;
+    return latinDigits(String(value));
+  }
+
+  /** Calendar numbers ONLY (day cells, month, year, selected-day label
+   *  on the events page / date picker / header calendar): Persian digits
+   *  ۰-۹ in the Persian UI, Latin in every other language. */
+  calNum(value: number | string): string {
+    return this.lang() === 'fa' ? persianDigits(String(value)) : latinDigits(String(value));
   }
 
   /** Decimal traffic units B/KB/MB/GB/TB; exactly 1000 GB = 1 TB. */
@@ -181,7 +200,7 @@ export class I18n {
     return this.bytes(value * 1000 ** 3);
   }
 
-  /** fa: Jalali/Shamsi with Persian digits; others: localized Gregorian. */
+  /** fa: Jalali/Shamsi with Latin digits; others: localized Gregorian. */
   date(iso: string | null | undefined, withTime = true): string {
     if (!iso) return '—';
     const d = new Date(iso.length === 10 ? `${iso}T00:00:00` : iso);

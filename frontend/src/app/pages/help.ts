@@ -15,8 +15,8 @@ const SECTIONS: HelpSection[] = [
     id: 'install', icon: 'server', mock: 'terminal',
     titleFa: 'نصب و راه‌اندازی', titleEn: 'Installation and setup',
     linesFa: [
-      'پیش‌نیازها: پایتون و جنگو (آخرین نسخه)، MySQL نسخه ۹ یا بالاتر، Redis، و Nginx برای ارائه پنل و وب‌سرویس عمومی.',
-      '۱) دیتابیس MySQL و کاربر اختصاصی FlowDS را بسازید. ۲) متغیرهای محیطی (اتصال دیتابیس، Redis و کلید محرمانه) را روی سرور تنظیم کنید؛ هیچ رمزی داخل کد نوشته نمی‌شود. ۳) وابستگی‌های بک‌اند را نصب و مهاجرت‌های دیتابیس را اجرا کنید. ۴) فرانت‌اند انگولار را بیلد کنید و خروجی آن را با Nginx ارائه دهید؛ درخواست‌های API به بک‌اند جنگو (Gunicorn) پروکسی می‌شوند. ۵) کارگرهای Celery و زمان‌بند آن برای جمع‌آوری ترافیک، ریست ماهیانه و اعلان‌ها اجرا شوند.',
+      'پیش‌نیازها: پایتون و جنگو (آخرین نسخه)، MySQL نسخه 9 یا بالاتر، Redis، و Nginx برای ارائه پنل و وب‌سرویس عمومی.',
+      '1) دیتابیس MySQL و کاربر اختصاصی FlowDS را بسازید. 2) متغیرهای محیطی (اتصال دیتابیس، Redis و کلید محرمانه) را روی سرور تنظیم کنید؛ هیچ رمزی داخل کد نوشته نمی‌شود. 3) وابستگی‌های بک‌اند را نصب و مهاجرت‌های دیتابیس را اجرا کنید. 4) فرانت‌اند انگولار را بیلد کنید و خروجی آن را با Nginx ارائه دهید؛ درخواست‌های API به بک‌اند جنگو (Gunicorn) پروکسی می‌شوند. 5) کارگرهای Celery و زمان‌بند آن برای جمع‌آوری ترافیک، ریست ماهیانه و اعلان‌ها اجرا شوند.',
       'اطلاعات سرور (نام سیستم‌عامل و وب‌سرور) در پاسخ‌ها نمایش داده نمی‌شود. پس از نصب، با حساب پرسنل وارد شوید و از تنظیمات، زبان، کپچا و ارائه‌دهنده پیامک را مشخص کنید.',
     ],
     linesEn: [
@@ -89,7 +89,7 @@ const SECTIONS: HelpSection[] = [
     id: 'monitors', icon: 'monitor', mock: 'chart',
     titleFa: 'پایشگر ترافیک (NfSen)', titleEn: 'Traffic monitor (NfSen)',
     linesFa: [
-      'سرورهای NfSen از طریق API ترافیک NfSen وصل می‌شوند. افزودن با پاپ‌آپ: نام دستگاه در سرور NfSen، آی‌پی سرور، دامنه سرور، کلید وب‌سرویس NfSen و زمان جمع‌آوری اطلاعات (دقیقه، مثلاً هر ۵ دقیقه).',
+      'سرورهای NfSen از طریق API ترافیک NfSen وصل می‌شوند. افزودن با پاپ‌آپ: نام دستگاه در سرور NfSen، آی‌پی سرور، دامنه سرور، کلید وب‌سرویس NfSen و زمان جمع‌آوری اطلاعات (دقیقه، مثلاً هر 5 دقیقه).',
       'بعد از ذخیره تست اتصال انجام می‌شود؛ اگر موفق بود پیام موفقیت می‌آید و سرور به لیست اضافه می‌شود، و اگر ناموفق بود خطا نمایش داده می‌شود، در همان صفحه می‌مانید و ورودی مقصر قرمز می‌شود.',
       'عملیات: تست اتصال (با تأیید قبل از تست)، ویرایش و حذف با وارد کردن دوباره نام سرور.',
     ],
@@ -117,7 +117,7 @@ const SECTIONS: HelpSection[] = [
     id: 'alerts', icon: 'alerts', mock: 'settings',
     titleFa: 'اعلان‌های ترافیک و قالب‌های ایمیل', titleEn: 'Traffic alerts and email templates',
     linesFa: [
-      'در مدیریت اعلان‌های ترافیک درصد مصرف (مثلاً ۸۰٪ یا ۱۰۰٪) تعیین می‌شود و کارها مشخص‌اند: عملیات محدودسازی یا مسدودسازی روی دستگاه، ارسال ایمیل با قالب انتخابی و ارسال پیامک با ارائه‌دهنده و قالب تنظیمات.',
+      'در مدیریت اعلان‌های ترافیک درصد مصرف (مثلاً 80٪ یا 100٪) تعیین می‌شود و کارها مشخص‌اند: عملیات محدودسازی یا مسدودسازی روی دستگاه، ارسال ایمیل با قالب انتخابی و ارسال پیامک با ارائه‌دهنده و قالب تنظیمات.',
       'قالب‌های ایمیل نام انگلیسی دارند و متن آن‌ها با ویرایشگر HTML نوشته می‌شود. متغیرها: %servername% و %percentage% و %clientname%؛ همین متغیرها برای قالب پیامک هم هستند.',
     ],
     linesEn: [
@@ -203,7 +203,7 @@ const SECTIONS: HelpSection[] = [
     linesFa: [
       'کپچای گوگل (کلید سایت و کلید محرمانه) و کپچای سفارشی از تنظیمات روشن و خاموش می‌شوند؛ کلیدهای محرمانه فقط نوشتنی‌اند و دوباره نمایش داده نمی‌شوند.',
       'ارائه‌دهنده پیامک ملی پیامک یا IPPanel است و قالب پیامک با متغیرهای %servername% و %percentage% و %clientname% نوشته می‌شود.',
-      'زبان پنل فارسی یا انگلیسی است و امکان چندزبانه شدن وجود دارد. تم پنل از میان ۴۰ تم با حالت روشن، تیره یا خودکار انتخاب می‌شود و منوی کناری جمع‌شونده است.',
+      'زبان پنل فارسی یا انگلیسی است و امکان چندزبانه شدن وجود دارد. تم پنل از میان 40 تم با حالت روشن، تیره یا خودکار انتخاب می‌شود و منوی کناری جمع‌شونده است.',
     ],
     linesEn: [
       'Google captcha (site key and secret key) and the custom captcha are toggled in Settings; secret keys are write-only and are never shown again.',
@@ -381,7 +381,7 @@ export class HelpPage {
       <img src="logo.svg" alt="FlowDS" width="96" height="96" style="max-width:100%">
       <h1 style="margin:14px 0 6px" dir="ltr">FlowDS</h1>
       <p class="muted" style="max-width:680px;margin:0 auto;line-height:2">
-        {{ i18n.t('سامانه مدیریت ترافیک و سرویس‌های شبکه؛ دستگاه‌ها و شل‌های روتر، پایشگرهای NfSen، مشتریان و سرویس‌ها، اعلان‌های ترافیک و وب‌سرویس عمومی با توکن Bearer، همه در یک پنل فارسی و انگلیسی با ۴۰ تم.',
+        {{ i18n.t('سامانه مدیریت ترافیک و سرویس‌های شبکه؛ دستگاه‌ها و شل‌های روتر، پایشگرهای NfSen، مشتریان و سرویس‌ها، اعلان‌های ترافیک و وب‌سرویس عمومی با توکن Bearer، همه در یک پنل فارسی و انگلیسی با 40 تم.',
                    'A network traffic and service management system: router devices and shells, NfSen monitors, customers and services, traffic alerts, and a public web service with Bearer tokens — all in one Persian and English panel with 40 themes.') }}
       </p>
       <p style="margin:16px 0 0"><span class="badge">{{ i18n.t('نسخه', 'Version') }} {{ i18n.num('1.0.0') }}</span></p>
@@ -425,6 +425,6 @@ export class AboutPage {
     { icon: 'api-keys', titleFa: 'وب‌سرویس عمومی', titleEn: 'Public web service', descFa: 'API کامل با توکن Bearer، نقش‌های دسترسی، مستندات و فایل Postman.', descEn: 'A complete API with Bearer tokens, access roles, documentation and a Postman file.' },
     { icon: 'logs', titleFa: 'تاریخچه‌ها', titleEn: 'Histories', descFa: 'لاگ سیستم، ترمینال، وب‌سرویس و کارهای ادمین‌ها با جستجو و فیلتر.', descEn: 'System, terminal, web-service and admin logs with search and filters.' },
     { icon: 'staff-roles', titleFa: 'پرسنل و دسترسی‌ها', titleEn: 'Staff and permissions', descFa: 'نقش‌های ریز و دقیق، تأیید دو مرحله‌ای و ورود با گوگل، تلگرام و شماره همراه.', descEn: 'Fine-grained roles, two-factor authentication, and Google, Telegram and phone sign-in.' },
-    { icon: 'palette', titleFa: '۴۰ تم و ۸ زبان', titleEn: '40 themes and 8 languages', descFa: 'ظاهر کاملاً ریسپانسیو با منوی جمع‌شونده و حالت روشن، تیره و خودکار.', descEn: 'A fully responsive look with a collapsible menu and light, dark and auto modes.' },
+    { icon: 'palette', titleFa: '40 تم و 8 زبان', titleEn: '40 themes and 8 languages', descFa: 'ظاهر کاملاً ریسپانسیو با منوی جمع‌شونده و حالت روشن، تیره و خودکار.', descEn: 'A fully responsive look with a collapsible menu and light, dark and auto modes.' },
   ];
 }

@@ -39,7 +39,7 @@ interface CalEvent {
             </select>
             <select class="input cal-sel" [value]="viewYear()" (change)="setYear($event)"
                     [attr.aria-label]="i18n.t('سال', 'Year')">
-              @for (y of years(); track y) { <option [value]="y" [selected]="viewYear() === y">{{ i18n.num(y) }}</option> }
+              @for (y of years(); track y) { <option [value]="y" [selected]="viewYear() === y">{{ i18n.calNum(y) }}</option> }
             </select>
             <button type="button" class="icon-btn cal-next" (click)="shiftMonth(1)"
                     [attr.aria-label]="i18n.t('ماه بعد', 'Next month')">
@@ -58,7 +58,7 @@ interface CalEvent {
                         [class.today]="isToday(cell)"
                         [class.selected]="selected() === cell"
                         [class.holiday]="dayHoliday(cell)"
-                        (click)="selected.set(cell)">{{ i18n.num(cell) }}</button>
+                        (click)="selected.set(cell)">{{ i18n.calNum(cell) }}</button>
               }
             }
           </div>
@@ -101,6 +101,9 @@ interface CalEvent {
     </div>
   `,
   styles: [`
+    /* Header calendar + its date converter fields: Vazirmatn, always. */
+    .cal-wrap,.cal-wrap button,.cal-wrap select,.cal-wrap input,.cal-wrap option{
+      font-family:"Vazirmatn Variable",Vazirmatn,system-ui,-apple-system,"Segoe UI",sans-serif}
     .cal-wrap{position:relative}
     .cal-pop{position:absolute;z-index:90;top:calc(100% + 8px);inset-inline-end:0;
       width:min(340px,88vw);padding:16px;border-radius:20px;background:var(--surface-solid);
@@ -206,7 +209,7 @@ export class CalendarPopover {
   }
   selectedLabel(): string {
     const month = this.months()[this.viewMonth() - 1];
-    return this.i18n.num(`${this.selected()} ${month} ${this.viewYear()}`);
+    return this.i18n.calNum(`${this.selected()} ${month} ${this.viewYear()}`);
   }
   selectedOccasions(): string[] {
     const fa = this.i18n.lang() === 'fa';

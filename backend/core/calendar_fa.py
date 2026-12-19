@@ -28,7 +28,7 @@ FIXED_OCCASIONS = {
     (2, 2): [("سالروز تأسیس سپاه پاسداران", "IRGC Establishment Day", False)],
     (3, 3): [("فتح خرمشهر", "Liberation of Khorramshahr", False)],
     (3, 14): [("رحلت امام خمینی", "Demise of Imam Khomeini", True)],
-    (3, 15): [("قیام ۱۵ خرداد", "15 Khordad Uprising", True)],
+    (3, 15): [("قیام 15 خرداد", "15 Khordad Uprising", True)],
     (7, 7): [("روز آتش‌نشانی و ایمنی", "Firefighting and Safety Day", False)],
     (8, 13): [("روز دانش‌آموز", "Students Day", False)],
     (9, 16): [("روز دانشجو", "University Students Day", False)],

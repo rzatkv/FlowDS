@@ -41,7 +41,7 @@ const GREG_MONTHS_EN = ['January', 'February', 'March', 'April', 'May', 'June',
             <select class="input dp-sel" [value]="viewYear()" (change)="setYear($event)"
                     [attr.aria-label]="i18n.t('سال', 'Year')">
               @for (y of years(); track y) {
-                <option [value]="y" [selected]="viewYear() === y">{{ i18n.num(y) }}</option>
+                <option [value]="y" [selected]="viewYear() === y">{{ i18n.calNum(y) }}</option>
               }
             </select>
             <button type="button" class="icon-btn dp-next" (click)="shiftMonth(1)"
@@ -62,7 +62,7 @@ const GREG_MONTHS_EN = ['January', 'February', 'March', 'April', 'May', 'June',
                         [class.selected]="isSelected(cell)"
                         [class.holiday]="isHoliday(cell)"
                         [title]="occasionTitle(cell)"
-                        (click)="pick(cell)">{{ i18n.num(cell) }}</button>
+                        (click)="pick(cell)">{{ i18n.calNum(cell) }}</button>
               }
             }
           </div>
@@ -81,6 +81,9 @@ const GREG_MONTHS_EN = ['January', 'February', 'March', 'April', 'May', 'June',
     </div>
   `,
   styles: [`
+    /* Date field + calendar popover: Vazirmatn, always. */
+    .dp-wrap,.dp-wrap button,.dp-wrap select,.dp-wrap input,.dp-wrap option{
+      font-family:"Vazirmatn Variable",Vazirmatn,system-ui,-apple-system,"Segoe UI",sans-serif}
     .dp-wrap{position:relative}
     .dp-btn{display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;text-align:start;width:100%}
     .dp-pop{position:absolute;z-index:80;top:calc(100% + 6px);inset-inline-start:0;width:min(320px,86vw);

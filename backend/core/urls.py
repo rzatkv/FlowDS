@@ -56,6 +56,8 @@ _service_add_traffic = _dispatch(
 urlpatterns = [
     # Web-service API lives under /api/v1/ too (Bearer API key).
     path("customers/", _customer_list),
+    path("customers/preview-name/",
+         views_main.CustomerViewSet.as_view({"post": "preview_name"})),
     path("customers/<str:customer_code>/", _customer_detail),
     path("services/", _service_list),
     path("services/<str:service_code>/add-traffic/", _service_add_traffic),

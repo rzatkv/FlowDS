@@ -116,7 +116,14 @@ const PAGE_SIZE = 20;
           </div>
           <div class="field">
             <label>{{ i18n.t('نام و نام خانوادگی', 'Full name') }}</label>
-            <input class="input" [(ngModel)]="form.full_name" [class.invalid]="err('full_name')" autocomplete="name">
+            <input class="input" [(ngModel)]="form.full_name" [class.invalid]="err('full_name')" autocomplete="name"
+                   (ngModelChange)="onNameChange()" (blur)="applyNamePreview()">
+            @if (namePreview() && namePreview() !== form.full_name.trim()) {
+              <span class="muted" style="font-size:12.5px">
+                {{ i18n.t('نام انگلیسی:', 'English name:') }}
+                <bdi dir="ltr" style="font-weight:700">{{ namePreview() }}</bdi>
+              </span>
+            }
             @if (err('full_name')) { <span class="field-error">{{ err('full_name') }}</span> }
           </div>
           <div class="field">
@@ -168,6 +175,7 @@ export class CustomersPage {
   deleting = signal<Customer | null>(null);
   deletingBusy = signal(false);
   errors = signal<Record<string, string[]>>({});
+  namePreview = signal('');
 
   search = '';
   hasCompany = '';
@@ -176,6 +184,7 @@ export class CustomersPage {
   form = { customer_code: '', full_name: '', company_name: '', email: '', phone: '' };
 
   private searchTimer: ReturnType<typeof setTimeout> | null = null;
+  private nameTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() { this.load(); }
 
@@ -202,12 +211,34 @@ export class CustomersPage {
 
   onFilterChange(): void { this.page.set(1); this.load(); }
 
+  /** Live English-spelling preview; the backend transliterates Persian names. */
+  onNameChange(): void {
+    if (this.nameTimer) clearTimeout(this.nameTimer);
+    const value = this.form.full_name.trim();
+    if (!value) { this.namePreview.set(''); return; }
+    this.nameTimer = setTimeout(() => {
+      this.api.post<{ full_name: string }>('customers/preview-name/', { full_name: value }).subscribe({
+        next: (res) => { if (this.form.full_name.trim() === value) this.namePreview.set(res.full_name); },
+        error: () => this.namePreview.set(''),
+      });
+    }, 300);
+  }
+
+  /** Leaving the field converts it to the English spelling shown in preview. */
+  applyNamePreview(): void {
+    const preview = this.namePreview();
+    if (preview && preview !== this.form.full_name.trim()) {
+      this.form.full_name = preview;
+    }
+  }
+
   goPage(p: number): void { this.page.set(p); this.load(); }
 
   openAdd(): void {
     this.formId = null;
     this.form = { customer_code: '', full_name: '', company_name: '', email: '', phone: '' };
     this.errors.set({});
+    this.namePreview.set('');
     this.formOpen.set(true);
   }
 
@@ -221,6 +252,7 @@ export class CustomersPage {
       phone: c.phone ?? '',
     };
     this.errors.set({});
+    this.namePreview.set('');
     this.formOpen.set(true);
   }
 

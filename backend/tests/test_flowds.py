@@ -712,3 +712,23 @@ class FlowDSTests(TestCase):
         self.assertEqual(r.data["detail"], MESSAGES["monitor_connection_failed"]["ko"])
         self.assertEqual(r.data["fields"]["api_key"],
                          [MESSAGES["monitor_field_invalid"]["ko"]])
+
+    def test_customer_name_english_capitalised(self):
+        from core.names import normalize_customer_name
+        self.assertEqual(normalize_customer_name("رضا کریمی"), "Reza Karimi")
+        self.assertEqual(normalize_customer_name("reza karimi"), "Reza Karimi")
+        self.assertEqual(normalize_customer_name("REZA KARIMI"), "Reza Karimi")
+        self.assertEqual(normalize_customer_name("فاطمه زهرا حسینی"), "Fatemeh Zahra Hosseini")
+        self.assertEqual(normalize_customer_name("عرفان تقی‌پور"), "Erfan Taghipour")
+        # saved through the API and directly on the model alike
+        r = self.client.post("/api/v1/customers/",
+                             {"customer_code": "C9", "full_name": "محمد محمدی"}, format="json")
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(r.data["full_name"], "Mohammad Mohammadi")
+        c = Customer.objects.create(customer_code="C10", full_name="مریم احمدی")
+        self.assertEqual(c.full_name, "Maryam Ahmadi")
+        # form preview endpoint, no save
+        r = self.client.post("/api/v1/customers/preview-name/",
+                             {"full_name": "علی رضایی"}, format="json")
+        self.assertEqual(r.data["full_name"], "Ali Rezaei")
+        self.assertFalse(Customer.objects.filter(full_name="Ali Rezaei").exists())

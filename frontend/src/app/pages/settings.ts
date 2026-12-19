@@ -24,9 +24,6 @@ function asText(v: unknown): string { return typeof v === 'string' ? v : v === u
     <div class="page-head settings-head">
       <span class="head-icon"><app-icon name="settings" [size]="26" /></span>
       <div style="flex:1;min-width:160px"><h1>{{ i18n.d('settings') }}</h1></div>
-      <button type="button" class="btn btn-primary" [disabled]="busy() || loading()" (click)="save()">
-        <app-icon name="check" [size]="18" />{{ i18n.d('save') }}
-      </button>
     </div>
 
     @if (loading()) { <p class="empty">{{ i18n.d('loading') }}</p> }
@@ -34,8 +31,8 @@ function asText(v: unknown): string { return typeof v === 'string' ? v : v === u
     <div class="card settings-card">
       <div class="settings-tiles" role="tablist">
         @for (tile of tiles; track tile.id) {
-          <button type="button" class="settings-tile" [class.active]="tab() === tile.id"
-                  (click)="tab.set(tile.id)" role="tab" [attr.aria-selected]="tab() === tile.id">
+          <button type="button" class="settings-tile" [class.active]="popup() === tile.id"
+                  (click)="openTile(tile.id)" role="tab" [attr.aria-selected]="popup() === tile.id">
             <span class="tile-icon"><app-icon [name]="tile.icon" [size]="24" /></span>
             <span class="tile-title">{{ i18n.t(tile.fa, tile.en) }}</span>
             <span class="tile-desc">{{ i18n.t(tile.descFa, tile.descEn) }}</span>
@@ -43,6 +40,10 @@ function asText(v: unknown): string { return typeof v === 'string' ? v : v === u
         }
       </div>
 
+    </div>
+    <app-modal [open]="popup() !== ''" [title]="popupTitle()"
+               [wide]="popup() === 'languages' || popup() === 'sms'"
+               (close)="closePopup()">
       @if (tab() === 'general') {
         <div class="settings-panel form-grid">
           <div class="field">
@@ -322,11 +323,12 @@ function asText(v: unknown): string { return typeof v === 'string' ? v : v === u
       }
 
       <div class="settings-savebar">
+        <button type="button" class="btn btn-ghost" (click)="closePopup()">{{ i18n.d('cancel') }}</button>
         <button type="button" class="btn btn-primary" [disabled]="busy()" (click)="save()">
           <app-icon name="check" [size]="18" />{{ i18n.d('save') }}
         </button>
       </div>
-    </div>
+    </app-modal>
     }
     <app-modal [open]="editTextKey() !== ''" [title]="i18n.t('ویرایش ترجمه', 'Edit translation')"
                (close)="editTextKey.set('')">
@@ -352,7 +354,7 @@ function asText(v: unknown): string { return typeof v === 'string' ? v : v === u
     .settings-card{padding:24px;border-radius:24px;overflow:hidden}
     .settings-card::before{content:"";position:absolute;inset:0 0 auto 0;height:4px;
       background:var(--accent-gradient);opacity:.9;pointer-events:none}
-    .settings-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px;margin-bottom:22px}
+    .settings-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px}
     .settings-tile{display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:start;
       padding:18px;border-radius:19px;cursor:pointer;font:inherit;color:var(--text);
       border:1px solid color-mix(in srgb,var(--accent) 14%,var(--border));
@@ -450,6 +452,13 @@ export class SettingsPage implements OnInit {
     { id: 'security', icon: 'shield', fa: 'امنیت', en: 'Security', descFa: 'ترمینال دستگاه‌ها', descEn: 'Device terminal' },
   ];
   tab = signal<SettingsTab>('general');
+  popup = signal<SettingsTab | ''>('');
+  openTile(id: SettingsTab): void { this.errors.set({}); this.tab.set(id); this.popup.set(id); }
+  closePopup(): void { if (!this.editTextKey()) this.popup.set(''); }
+  popupTitle(): string {
+    const tile = this.tiles.find((t) => t.id === this.popup());
+    return tile ? this.i18n.t(tile.fa, tile.en) : this.i18n.d('settings');
+  }
   loading = signal(true);
   busy = signal(false);
   errors = signal<Record<string, string[]>>({});
@@ -624,6 +633,7 @@ export class SettingsPage implements OnInit {
         this.busy.set(false);
         if (s && typeof s === 'object') this.apply(s);
         this.i18n.setLang(this.form.language);
+        this.popup.set('');
         this.toasts.ok(this.i18n.t('تنظیمات ذخیره شد.', 'Settings saved.'));
       },
       error: (e: ApiError) => { this.busy.set(false); this.errors.set(e.fields ?? {}); },

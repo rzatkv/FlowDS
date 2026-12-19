@@ -2,6 +2,7 @@ from django.conf import settings
 from django.db import models
 
 from .languages import LANGUAGE_CHOICES
+from .names import normalize_customer_name
 
 
 class TimeStamped(models.Model):
@@ -161,6 +162,12 @@ class Customer(TimeStamped):
     company_name = models.CharField(max_length=255, blank=True)
     email = models.EmailField(blank=True)
     phone = models.CharField(max_length=32, blank=True)
+
+    def save(self, *args, **kwargs):
+        # Customer names are English everywhere: a Persian name is
+        # transliterated and each word capitalised (رضا کریمی -> Reza Karimi).
+        self.full_name = normalize_customer_name(self.full_name)
+        super().save(*args, **kwargs)
 
 
 class Service(TimeStamped):

@@ -1,10 +1,11 @@
-import { Component, ElementRef, ViewChild, inject, signal } from '@angular/core';
+import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Api, ApiError, Paged, Toasts } from '../core/api';
 import { I18n } from '../core/i18n';
 import {
-  SHELL_VARIABLES, ShellLineError, isEnglishName, isForbiddenTerminalCommand, validateShellBody,
+  SHELL_VARIABLES, ShellLineError, isEnglishName, validateShellBody,
 } from '../core/shell-validation';
+import { DeviceTerminal, TerminalExecResult } from '../shared/device-terminal';
 import { Icon } from '../shared/icon';
 import { ConfirmDelete, Modal, Pager } from '../shared/ui';
 
@@ -34,7 +35,7 @@ type OperationKey = keyof Operations;
 @Component({
   selector: 'app-devices-page',
   standalone: true,
-  imports: [FormsModule, Icon, Modal, ConfirmDelete, Pager],
+  imports: [FormsModule, Icon, Modal, ConfirmDelete, Pager, DeviceTerminal],
   template: `
   <div class="page">
     <div class="page-head">
@@ -327,18 +328,10 @@ type OperationKey = keyof Operations;
     }
 
     @if (manageTab() === 'terminal' && manageDevice()?.terminal_enabled) {
-      <div class="device-terminal" dir="ltr" (click)="focusTerminal()">
-        <div #termBox class="device-terminal-output">{{ terminalText() }}</div>
-        <div class="device-terminal-line">
-          <span class="device-terminal-prompt">{{ terminalPrompt() }}</span>
-          <input #termInput class="device-terminal-input" [(ngModel)]="termCommand"
-                 (keydown)="onTerminalKey($event)" [disabled]="termBusy()"
-                 [attr.aria-label]="i18n.t('دستور ترمینال', 'Terminal command')"
-                 autocomplete="off" autocapitalize="off" spellcheck="false">
-          @if (termBusy()) { <span class="device-terminal-busy">…</span> }
-        </div>
-      </div>
-      <p class="muted" style="margin-top:10px">{{ i18n.t('فقط دستور reload مجاز نیست؛ هر دستور ثبت می‌شود.', 'Only the reload command is not allowed; every command is logged.') }}</p>
+      <app-device-terminal [deviceId]="manageDevice()!.id"
+                           [label]="terminalLabel()"
+                           [prompt]="terminalPrompt()"
+                           [execute]="executeTerminal" />
     }
   </app-modal>
 
@@ -490,13 +483,6 @@ export class DevicesPage {
   logLoading = signal(false);
   logExec = signal<Execution | null>(null);
 
-  terminalText = signal('');
-  termCommand = '';
-  termBusy = signal(false);
-  @ViewChild('termBox') termBox?: ElementRef<HTMLDivElement>;
-  @ViewChild('termInput') termInput?: ElementRef<HTMLInputElement>;
-  private termHistory: string[] = [];
-  private termHistoryIdx = -1;
 
   constructor() { this.load(); }
 
@@ -604,8 +590,6 @@ export class DevicesPage {
   openManage(d: Device): void {
     this.manageDevice.set(d);
     this.manageTab.set('operations');
-    this.terminalText.set('');
-    this.termCommand = '';
     this.shellsPage.set(1);
     this.execPage.set(1);
     this.loadOperations();
@@ -616,7 +600,6 @@ export class DevicesPage {
   setTab(tab: ManageTab): void {
     if (tab === 'terminal' && !this.manageDevice()?.terminal_enabled) tab = 'operations';
     this.manageTab.set(tab);
-    if (tab === 'terminal') setTimeout(() => this.focusTerminal(), 60);
     if (tab === 'operations') { this.loadOperations(); this.loadAllShells(); }
     if (tab === 'shells') this.loadShells();
     if (tab === 'executions') this.loadExecutions();
@@ -805,55 +788,22 @@ export class DevicesPage {
     const d = this.manageDevice();
     return `${d?.hostname || d?.name || 'device'}#`;
   }
-  focusTerminal(): void { this.termInput?.nativeElement.focus(); }
-  onTerminalKey(event: KeyboardEvent): void {
-    if (event.key === 'Enter') { event.preventDefault(); this.sendTerminal(); return; }
-    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-      event.preventDefault();
-      if (!this.termHistory.length) return;
-      this.termHistoryIdx = event.key === 'ArrowUp'
-        ? Math.max(0, this.termHistoryIdx < 0 ? this.termHistory.length - 1 : this.termHistoryIdx - 1)
-        : Math.min(this.termHistory.length, this.termHistoryIdx + 1);
-      this.termCommand = this.termHistory[this.termHistoryIdx] ?? '';
-      return;
-    }
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'l') {
-      event.preventDefault(); this.terminalText.set('');
-    }
-  }
-  sendTerminal(): void {
+  terminalLabel(): string {
     const d = this.manageDevice();
-    const command = this.termCommand.trim();
-    if (!d || !command || this.termBusy()) return;
-    this.termCommand = '';
-    this.termHistory.push(command);
-    this.termHistoryIdx = -1;
-    this.appendTerminal(`${this.terminalPrompt()} ${command}\n`);
-    if (isForbiddenTerminalCommand(command)) {
-      this.appendTerminal(`${this.i18n.t('دستور reload مجاز نیست.', 'The reload command is not allowed.')}\n`);
-      this.focusTerminal();
-      return;
-    }
-    this.termBusy.set(true);
-    this.api.post<TerminalResult>(`devices/${d.id}/terminal/`, { command }).subscribe({
-      next: (res) => {
-        this.termBusy.set(false);
-        if (res.output) this.appendTerminal(res.output.endsWith('\n') ? res.output : `${res.output}\n`);
-        if (res.error) this.appendTerminal(res.error.endsWith('\n') ? res.error : `${res.error}\n`);
-        this.focusTerminal();
-      },
-      error: (err: ApiError) => {
-        this.termBusy.set(false);
-        this.appendTerminal(`${err.detail}\n`);
-        this.focusTerminal();
-      },
+    if (!d) return '';
+    return d.hostname && d.hostname !== d.name ? `${d.name} (${d.hostname}) — ${d.ip}` : `${d.name} — ${d.ip}`;
+  }
+  /** Runs one command on the device; the terminal component owns the UI.
+   *  Only `reload` is forbidden (checked in the terminal and the backend). */
+  executeTerminal = (command: string): Promise<TerminalExecResult> => {
+    const d = this.manageDevice();
+    if (!d) return Promise.resolve({ output: null, error: 'No device selected.' });
+    return new Promise((resolve) => {
+      this.api.post<TerminalResult>(`devices/${d.id}/terminal/`, { command }).subscribe({
+        next: (res) => resolve({ output: res.output, error: res.error }),
+        error: (err: ApiError) => resolve({ output: null, error: err.detail }),
+      });
     });
-  }
-  private appendTerminal(text: string): void {
-    this.terminalText.update((cur) => cur + text);
-    setTimeout(() => {
-      const el = this.termBox?.nativeElement;
-      if (el) el.scrollTop = el.scrollHeight;
-    }, 0);
-  }
+  };
+
 }

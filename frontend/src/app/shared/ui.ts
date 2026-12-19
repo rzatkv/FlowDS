@@ -3,7 +3,7 @@ import {
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import * as echarts from 'echarts';
-import { I18n } from '../core/i18n';
+import { I18n, latinDigits } from '../core/i18n';
 import { Icon } from './icon';
 
 @Component({
@@ -28,12 +28,12 @@ import { Icon } from './icon';
     .backdrop{position:fixed;inset:0;background:rgba(11,27,77,.45);z-index:90;
       display:grid;place-items:center;padding:16px;animation:fade .2s ease both}
     @keyframes fade{from{opacity:0}to{opacity:1}}
-    .dialog{width:min(600px,100%);max-height:90dvh;display:flex;flex-direction:column;border-radius:24px;
+    .dialog{width:min(600px,calc(100vw - 32px));max-height:90dvh;display:flex;flex-direction:column;border-radius:24px;
       background:var(--glass-menu);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);animation:rise .25s ease both}
-    @media(min-width:768px){.dialog{width:min(680px,100%)}}
-    @media(min-width:1024px){.dialog{width:min(720px,100%)}.dialog.wide{width:min(1000px,100%)}}
-    @media(min-width:1440px){.dialog{width:min(860px,100%)}.dialog.wide{width:min(1100px,100%)}}
-    .dialog.wide{width:min(900px,100%)}
+    .dialog.wide{width:min(900px,calc(100vw - 32px))}
+    @media(min-width:768px){.dialog{width:min(680px,calc(100vw - 32px))}}
+    @media(min-width:1024px){.dialog{width:min(720px,calc(100vw - 32px))}.dialog.wide{width:min(1000px,calc(100vw - 32px))}}
+    @media(min-width:1440px){.dialog{width:min(860px,calc(100vw - 32px))}.dialog.wide{width:min(1100px,calc(100vw - 32px))}}
     @keyframes rise{from{opacity:0;transform:translateY(8px) scale(.96)}to{opacity:1;transform:none}}
     .dialog-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:20px 24px 6px}
     .dialog-head .icon-btn{width:36px;height:36px;min-height:36px;border-radius:50%;background:var(--surface-2)}
@@ -89,10 +89,7 @@ export type ChartKind = 'line' | 'bar' | 'area';
 export function formatTrafficBytes(value: number): string {
   const fa = document.documentElement.lang === 'fa';
   const names = fa ? ['بایت', 'کیلوبایت', 'مگابایت', 'گیگابایت', 'ترابایت'] : ['B', 'KB', 'MB', 'GB', 'TB'];
-  const num = (v: number) => {
-    const text = String(Math.round(v * 100) / 100);
-    return fa ? text.replace(/[0-9]/g, (c) => '۰۱۲۳۴۵۶۷۸۹'[Number(c)]) : text;
-  };
+  const num = (v: number) => latinDigits(String(Math.round(v * 100) / 100));
   let idx = 0;
   let amount = value;
   while (Math.abs(amount) >= 1000 && idx < 4) { amount /= 1000; idx++; }
@@ -198,9 +195,9 @@ export class Chart implements OnChanges, OnDestroy {
         <h3 style="margin:0;font-size:16px;font-weight:900;flex:1;min-width:140px">{{ title }}</h3>
         <select class="input" style="width:auto;padding:8px 12px" [value]="range"
                 (change)="rangeChange.emit($any($event.target).value)" [attr.aria-label]="i18n.t('بازه زمانی', 'Time range')">
-          <option value="24h">{{ i18n.t('۲۴ ساعت', '24 hours') }}</option>
-          <option value="7d">{{ i18n.t('۷ روز', '7 days') }}</option>
-          <option value="30d">{{ i18n.t('۳۰ روز', '30 days') }}</option>
+          <option value="24h">{{ i18n.t('24 ساعت', '24 hours') }}</option>
+          <option value="7d">{{ i18n.t('7 روز', '7 days') }}</option>
+          <option value="30d">{{ i18n.t('30 روز', '30 days') }}</option>
           <option value="month">{{ i18n.t('این ماه', 'This month') }}</option>
         </select>
         <div style="display:flex;gap:4px" role="group" [attr.aria-label]="i18n.t('نوع گراف', 'Chart type')">

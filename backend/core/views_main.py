@@ -17,6 +17,7 @@ from .common import AdminLogMixin, StaffPermission, confirm_delete, crud_map, lo
 from .crypto import encrypt
 from .docs_data import docs_payload, postman_collection
 from .messages import error_response, localize_text, ok_detail, request_language, translate
+from .names import normalize_customer_name
 from .models import (ApiKey, ApiRole, Customer, Device, DeviceOperations, EmailTemplate, Execution,
                      LogEntry, Monitor, Service, Shell, StaffRole, SystemSettings, TerminalLog, TrafficAlert,
                      TrafficPurchase)
@@ -288,7 +289,12 @@ class CustomerViewSet(BaseViewSet):
     queryset = Customer.objects.all().order_by("-created_at")
     serializer_class = CustomerSerializer
     search_fields = ["customer_code", "full_name", "company_name", "email", "phone"]
-    permission_map = crud_map("customers")
+    permission_map = crud_map("customers", {"preview_name": "customers.view"})
+
+    @action(detail=False, methods=["post"], url_path="preview-name")
+    def preview_name(self, request):
+        """English spelling preview for the customer form (no save)."""
+        return Response({"full_name": normalize_customer_name(request.data.get("full_name", ""))})
 
     def get_queryset(self):
         qs = super().get_queryset()

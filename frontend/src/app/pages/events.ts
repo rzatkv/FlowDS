@@ -49,7 +49,7 @@ interface CalendarEvent {
           </select>
           <select class="input ev-sel" [value]="viewYear()" (change)="setYear($event)"
                   [attr.aria-label]="i18n.t('سال', 'Year')">
-            @for (y of years(); track y) { <option [value]="y" [selected]="viewYear() === y">{{ i18n.num(y) }}</option> }
+            @for (y of years(); track y) { <option [value]="y" [selected]="viewYear() === y">{{ i18n.calNum(y) }}</option> }
           </select>
           <button class="icon-btn ev-next" (click)="shiftMonth(1)"
                   [attr.aria-label]="i18n.t('ماه بعد', 'Next month')">
@@ -68,7 +68,7 @@ interface CalendarEvent {
               <button type="button" class="ev-day" [class.today]="isToday(cell)"
                       [class.holiday]="dayHoliday(cell)" [class.friday]="isFriday(cell)"
                       [class.selected]="selectedDay() === cell" (click)="selectedDay.set(cell)">
-                <b>{{ i18n.num(cell) }}</b>
+                <b>{{ i18n.calNum(cell) }}</b>
                 @for (title of dayTitles(cell); track title) {
                   <span class="ev-tag">{{ title }}</span>
                 }
@@ -233,6 +233,9 @@ interface CalendarEvent {
     }
   `,
   styles: [`
+    /* Events calendar, selected-day label and date converter: Vazirmatn. */
+    .ev-cal,.ev-cal button,.ev-cal select,.ev-cal option,.ev-sel-date,.ev-conv input{
+      font-family:"Vazirmatn Variable",Vazirmatn,system-ui,-apple-system,"Segoe UI",sans-serif}
     .ev-layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(260px,1fr);gap:16px;margin-bottom:18px;align-items:start}
     .ev-side{display:grid;gap:16px;min-width:0}
     .ev-panel h3{margin:0 0 10px;font-size:16px}
@@ -324,7 +327,7 @@ export class EventsPage {
   }
   selectedLabel(): string {
     const m = this.months()[this.viewMonth() - 1];
-    return `${this.i18n.num(this.selectedDay())} ${m} ${this.i18n.num(this.viewYear())}`;
+    return `${this.i18n.calNum(this.selectedDay())} ${m} ${this.i18n.calNum(this.viewYear())}`;
   }
   selectedTitles(): string[] { return this.dayTitles(this.selectedDay()); }
   convFromJalali(): void {

@@ -26,7 +26,7 @@ export const OFFICIAL_OCCASIONS: Occasion[] = [
   { jm: 1, jd: 12, fa: 'روز جمهوری اسلامی ایران', en: 'Islamic Republic Day', holiday: true },
   { jm: 1, jd: 13, fa: 'روز طبیعت', en: 'Nature Day', holiday: true },
   { jm: 3, jd: 14, fa: 'رحلت امام خمینی', en: 'Demise of Imam Khomeini', holiday: true },
-  { jm: 3, jd: 15, fa: 'قیام ۱۵ خرداد', en: '15 Khordad Uprising', holiday: true },
+  { jm: 3, jd: 15, fa: 'قیام 15 خرداد', en: '15 Khordad Uprising', holiday: true },
   { jm: 11, jd: 22, fa: 'پیروزی انقلاب اسلامی', en: 'Islamic Revolution Victory Day', holiday: true },
   { jm: 12, jd: 29, fa: 'روز ملی شدن صنعت نفت', en: 'Oil Nationalization Day', holiday: true },
   { jm: 1, jd: 29, fa: 'روز ارتش جمهوری اسلامی ایران', en: 'Army Day', holiday: false },

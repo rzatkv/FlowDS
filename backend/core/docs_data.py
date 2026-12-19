@@ -81,7 +81,7 @@ ERRORS = [
     ("429", "درخواست‌ها بیش از حد مجاز است؛ کمی بعد دوباره تلاش کنید.", "Too many requests; retry later."),
 ]
 NOTES = {
-    "fa": "پاسخ خطا به شکل {detail, fields} برمی‌گردد و لیست‌ها صفحه‌بندی‌شده‌اند: {count, next, previous, results}. واحد نمایش ترافیک بایت، کیلوبایت، مگابایت، گیگابایت و ترابایت است و دقیقاً ۱۰۰۰ گیگابایت برابر ۱ ترابایت است.",
+    "fa": "پاسخ خطا به شکل {detail, fields} برمی‌گردد و لیست‌ها صفحه‌بندی‌شده‌اند: {count, next, previous, results}. واحد نمایش ترافیک بایت، کیلوبایت، مگابایت، گیگابایت و ترابایت است و دقیقاً 1000 گیگابایت برابر 1 ترابایت است.",
     "en": "Errors are returned as {detail, fields} and lists are paginated: {count, next, previous, results}. Traffic display units are B/KB/MB/GB/TB and exactly 1000 GB equals 1 TB.",
 }
 
