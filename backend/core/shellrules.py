@@ -18,7 +18,7 @@ FORBIDDEN_TOKENS = {
     "service", "ntp", "clock", "banner", "privilege", "route",
 }
 FORBIDDEN_PHRASES = ["ip route", "ipv6 route"]
-VARIABLES = ["%interface_name%", "%interface_mode%", "%ipaddress%", "%shape%", "%description%", "%vlanid%"]
+VARIABLES = ["%interface_name%", "%interface_mode%", "%ipaddress%", "%shape%", "%description%", "%vlanid%", "%customername%", "%customer_name%"]
 FORBIDDEN_MSG = "استفاده از دستورات پر ریسک مجاز نیست"
 
 
@@ -97,6 +97,8 @@ def render_shell(body, service=None, device=None):
             "%interfacemode%": service.interface_type,
             "%shape%": f"{service.bandwidth_mbps}m",
             "%description%": service.server_name,
+            "%customername%": (service.customer.full_name if service.customer else ""),
+            "%customer_name%": (service.customer.full_name if service.customer else ""),
             "%servername%": service.server_name,
             "%vlanid%": vlanid,
             "%vlan_id%": vlanid,

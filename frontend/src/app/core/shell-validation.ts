@@ -21,7 +21,7 @@ export const FORBIDDEN_ANYWHERE = [
 ];
 
 export const SHELL_VARIABLES = [
-  '%interface_name%', '%interface_mode%', '%ipaddress%', '%shape%', '%description%', '%vlanid%',
+  '%interface_name%', '%interface_mode%', '%ipaddress%', '%shape%', '%description%', '%vlanid%', '%customername%',
 ];
 
 export function validateShellBody(body: string): { ok: boolean; errors: ShellLineError[]; tooShort: boolean } {
