@@ -29,7 +29,7 @@ const WIDGET_DEFS: { id: string; icon: string; fa: string; en: string; link?: st
 const DEFAULT_LAYOUT: WidgetLayout[] = WIDGET_DEFS.map((d, i) => ({
   id: d.id, x: (i % 2) * 6,
   y: i < 2 ? 0 : 2 + Math.floor((i - 2) / 2),
-  w: 6, h: i < 2 ? 2 : 1, visible: true, v: 3,
+  w: 6, h: i < 2 ? 2 : 1, visible: true, v: 4,
 }));
 
 @Component({
@@ -146,7 +146,7 @@ const DEFAULT_LAYOUT: WidgetLayout[] = WIDGET_DEFS.map((d, i) => ({
     .widget-grid:not(.grid-ready)>.grid-stack-item{min-width:0;min-height:196px}
     .widget-grid:not(.grid-ready) .widget{height:100%}
     @media (max-width:900px){.widget-grid:not(.grid-ready){grid-template-columns:minmax(0,1fr)}}
-    .widget{display:flex;flex-direction:column;min-width:0;overflow:hidden;transition:box-shadow .2s,transform .2s}
+    .widget{display:flex;flex-direction:column;min-width:0;overflow:hidden;background:var(--glass);border:1px solid var(--border);border-radius:22px;box-shadow:0 10px 30px rgba(43,38,110,.10);transition:box-shadow .2s,transform .2s}
     :host ::ng-deep .widget-grid>.grid-stack-item{min-width:0}
     :host ::ng-deep .widget-grid>.grid-stack-item>.grid-stack-item-content{inset:8px}
     .widget app-chart{display:block;flex:1;min-height:0;min-width:0}
@@ -368,7 +368,7 @@ export class DashboardPage implements OnInit, OnDestroy {
       const next = found
         ? list.map((w) => (w.id === id ? { ...w, ...patch } : w))
         : [...list, { ...this.layoutOf(id), ...patch }];
-      next.forEach((w) => { w.v = 3; });
+      next.forEach((w) => { w.v = 4; });
       localStorage.setItem('flowds-dashboard-layout', JSON.stringify(next));
       return next;
     });
@@ -420,7 +420,7 @@ export class DashboardPage implements OnInit, OnDestroy {
         if (a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h) corrupt = true;
       }
     }
-    const versioned = normalized.every((w) => w.v === 3);
+    const versioned = normalized.every((w) => w.v === 4);
     if (corrupt || (!versioned && visible.length !== DEFAULT_LAYOUT.length)) {
       return DEFAULT_LAYOUT.map((d) => ({ ...d }));
     }

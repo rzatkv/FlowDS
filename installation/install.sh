@@ -765,6 +765,11 @@ for pwa_file in manifest.webmanifest ngsw-worker.js ngsw.json icons/icon-192.png
 done
 log "PWA manifest, service worker and install icons present in build output."
 rsync -a --delete "${DIST_DIR}/" "${WWW_ROOT}/"
+# ngsw-worker.js is byte-identical across Angular builds, so browsers see
+# no service-worker update after a repair and keep serving the old panel.
+# Stamp it per repair: the changed script forces a fresh worker install,
+# which prefetches the new shell/assets and claims open clients.
+printf '\n/* FlowDS build %s */\n' "$(date +%s)" >> "${WWW_ROOT}/ngsw-worker.js"
 chown -R "${APP_USER}:${APP_USER}" "${WWW_ROOT}"
 cd "${BASE_DIR}"
 

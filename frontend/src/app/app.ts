@@ -92,12 +92,17 @@ export class App implements OnInit, OnDestroy {
     const check = (): void => { void this.swUpdate.checkForUpdate().catch(() => undefined); };
     check();
     // A repair must reach an open panel within minutes, not an hour:
-    // re-check on focus/visibility return and every 5 minutes.
+    // re-check on focus/visibility return and every minute.
     window.addEventListener('focus', check);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') check();
     });
-    this.updateTimer = setInterval(check, 5 * 60 * 1000);
+    this.updateTimer = setInterval(check, 60 * 1000);
+    // When a repaired build's worker takes control, reload once so the
+    // open panel never keeps running the previous build's JS/CSS.
+    navigator.serviceWorker?.addEventListener('controllerchange', () => {
+      if (!this.reloading) { this.reloading = true; window.location.reload(); }
+    });
   }
 
   ngOnDestroy(): void {
