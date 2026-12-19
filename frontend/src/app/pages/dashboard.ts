@@ -1,0 +1,316 @@
+import { Component, OnInit, inject, signal } from '@angular/core';
+import { RouterLink } from '@angular/router';
+import { Api } from '../core/api';
+import { I18n } from '../core/i18n';
+import { Icon } from '../shared/icon';
+import { Chart, ChartKind } from '../shared/ui';
+
+interface WidgetLayout { id: string; x: number; y: number; w: number; h: number; visible: boolean }
+interface DashboardData {
+  cards?: Record<string, number | string>;
+  widgets?: { id: string; title?: string; value?: number | string; items?: { label: string; value: string | number }[] }[];
+  charts?: Record<string, { labels: string[]; series: { name: string; data: number[] }[] }>;
+}
+
+const WIDGET_DEFS: { id: string; icon: string; fa: string; en: string; link?: string }[] = [
+  { id: 'total-traffic', icon: 'gauge', fa: 'کل ترافیک مصرفی', en: 'Total Traffic Used', link: '/stats' },
+  { id: 'daily-traffic', icon: 'chart-line', fa: 'ترافیک مصرف روزانه', en: 'Daily Traffic', link: '/stats' },
+  { id: 'services', icon: 'services', fa: 'سرویس‌ها', en: 'Services', link: '/services' },
+  { id: 'customers', icon: 'customers', fa: 'مشتریان', en: 'Customers', link: '/customers' },
+  { id: 'devices', icon: 'devices', fa: 'دستگاه‌ها', en: 'Devices', link: '/devices' },
+  { id: 'monitors', icon: 'monitor', fa: 'پایشگرهای ترافیک', en: 'Traffic Monitors', link: '/monitors' },
+  { id: 'purchases', icon: 'purchases', fa: 'خریدهای اخیر ترافیک', en: 'Recent Traffic Purchases', link: '/purchases' },
+  { id: 'alerts', icon: 'alerts', fa: 'اعلان‌های ترافیک', en: 'Traffic Alerts', link: '/alerts' },
+];
+const DEFAULT_LAYOUT: WidgetLayout[] = WIDGET_DEFS.map((d, i) => ({
+  id: d.id, x: (i % 2) * 6, y: Math.floor(i / 2) * 2, w: 6, h: 2, visible: true,
+}));
+
+@Component({
+  selector: 'app-dashboard',
+  standalone: true,
+  imports: [Icon, Chart, RouterLink],
+  template: `
+  <div class="page">
+    <div class="page-head">
+      <span class="head-icon"><app-icon name="dashboard" [size]="26" /></span>
+      <h1>{{ i18n.d('dashboard') }}</h1>
+      <span class="spacer"></span>
+      <button type="button" class="btn" [class.btn-primary]="customizing()" (click)="customizing.set(!customizing())">
+        <app-icon name="customize" [size]="18" />{{ i18n.t('شخصی‌سازی ویجت‌ها', 'Customize widgets') }}
+      </button>
+    </div>
+
+    @if (customizing()) {
+      <section class="card" style="margin-bottom:16px">
+        <h3 style="margin:0 0 12px;font-weight:900">{{ i18n.t('نمایش یا پنهان کردن ویجت‌ها', 'Show or hide widgets') }}</h3>
+        <div class="check-grid">
+          @for (def of defs; track def.id) {
+            <label class="check">
+              <input type="checkbox" [checked]="layoutOf(def.id).visible" (change)="toggleVisible(def.id)">
+              <app-icon [name]="def.icon" [size]="18" />{{ i18n.t(def.fa, def.en) }}
+            </label>
+          }
+        </div>
+        <p class="muted" style="margin:12px 0 0">
+          {{ i18n.t('ویجت‌ها را با دستگیره جابه‌جا کنید و از گوشه بزرگ یا کوچک کنید؛ چیدمان ذخیره می‌شود.',
+                    'Drag widgets by their handle and resize from the corner; the layout is saved.') }}
+        </p>
+      </section>
+    }
+
+    @if (!loading() && !failed()) {
+      <div class="dashboard-summary">
+        @for (card of summaryCards; track card.id) {
+          <a class="summary-box" [class]="'summary-box summary-box--' + card.tone" [routerLink]="card.link">
+            <span class="summary-icon"><app-icon [name]="card.icon" [size]="22" /></span>
+            <span class="summary-text">
+              <h2>{{ i18n.t(card.fa, card.en) }}</h2>
+              <p>{{ summaryValue(card.id) }}</p>
+            </span>
+            <span class="summary-deco"><app-icon [name]="card.icon" [size]="72" /></span>
+          </a>
+        }
+      </div>
+    }
+
+    @if (loading()) { <div class="card empty">{{ i18n.d('loading') }}</div> }
+    @else if (failed()) {
+      <div class="card empty">
+        <p>{{ i18n.t('داده داشبورد از سرور دریافت نشد.', 'Dashboard data could not be loaded from the server.') }}</p>
+        <button type="button" class="btn" (click)="load()"><app-icon name="refresh" [size]="17" />{{ i18n.t('تلاش دوباره', 'Retry') }}</button>
+      </div>
+    } @else {
+      <div class="widget-grid">
+        @for (def of visibleDefs(); track def.id) {
+          <section class="card widget" [style.grid-column]="'span ' + layoutOf(def.id).w"
+                   [style.min-height.px]="layoutOf(def.id).h * 110">
+            <header class="widget-head">
+              <span class="widget-icon"><app-icon [name]="def.icon" [size]="20" /></span>
+              <h3>{{ i18n.t(def.fa, def.en) }}</h3>
+              <span class="spacer"></span>
+              @if (def.link) {
+                <a class="btn btn-ghost btn-sm" [routerLink]="def.link">{{ i18n.t('مشاهده', 'View') }}</a>
+              }
+              <button type="button" class="btn btn-ghost icon-btn" (click)="load()"
+                      [attr.aria-label]="i18n.t('بازخوانی ویجت', 'Refresh widget')">
+                <app-icon name="refresh" [size]="16" />
+              </button>
+              <button type="button" class="btn btn-ghost icon-btn" (click)="toggleCollapse(def.id)"
+                      [attr.aria-label]="i18n.t('جمع کردن ویجت', 'Collapse widget')">
+                <app-icon name="chevron" [size]="16" />
+              </button>
+              <button type="button" class="btn btn-ghost icon-btn" (click)="toggleVisible(def.id)"
+                      [attr.aria-label]="i18n.t('پنهان کردن ویجت', 'Hide widget')">
+                <app-icon name="eye-off" [size]="16" />
+              </button>
+              <button type="button" class="btn btn-ghost icon-btn drag-handle"
+                      [attr.aria-label]="i18n.t('جابه‌جایی ویجت', 'Move widget')"
+                      (pointerdown)="startDrag($event, def.id)">
+                <app-icon name="drag" [size]="18" />
+              </button>
+            </header>
+            @if (!collapsed().has(def.id)) {
+            @if (chartOf(def.id); as chart) {
+              <app-chart [labels]="chart.labels" [series]="chart.series" [kind]="chartKind" [label]="i18n.t(def.fa, def.en)" />
+            } @else if (itemsOf(def.id).length) {
+              <ul class="widget-list">
+                @for (item of itemsOf(def.id); track $index) {
+                  <li><span>{{ item.label }}</span><strong>{{ item.value }}</strong></li>
+                }
+              </ul>
+            } @else {
+              <div class="widget-value">{{ valueOf(def.id) }}</div>
+            }
+            }
+            <button type="button" class="resize-handle" [attr.aria-label]="i18n.t('تغییر اندازه ویجت', 'Resize widget')"
+                    (pointerdown)="startResize($event, def.id)">
+              <app-icon name="resize" [size]="15" />
+            </button>
+          </section>
+        }
+      </div>
+    }
+  </div>`,
+  styles: [`
+    .widget-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:16px}
+    .widget{position:relative;min-width:0;overflow:hidden;transition:box-shadow .2s,transform .2s}
+    .widget:hover{box-shadow:var(--shadow)}
+    .widget-head{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+    .widget-head h3{margin:0;font-size:15.5px;font-weight:900;flex:1;min-width:0}
+    .widget-icon{width:40px;height:40px;border-radius:13px;display:grid;place-items:center;background:var(--accent-gradient);color:#fff;flex:none}
+    .spacer{flex:1}
+    .drag-handle{cursor:grab;touch-action:none}
+    .drag-handle:active{cursor:grabbing}
+    .resize-handle{position:absolute;bottom:6px;inset-inline-end:6px;width:30px;height:30px;border:none;border-radius:9px;
+      background:var(--surface-2);color:var(--muted);display:grid;place-items:center;cursor:nwse-resize;touch-action:none}
+    .widget-value{font-size:32px;font-weight:900;padding:14px 4px}
+    .widget-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+    .widget-list li{display:flex;justify-content:space-between;gap:12px;padding:9px 2px;border-bottom:1px solid var(--border);font-size:14px}
+    .widget-list li:last-child{border-bottom:none}
+    .check-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:12px}
+    .dashboard-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-bottom:16px}
+    .summary-box{position:relative;display:flex;align-items:center;gap:14px;padding:20px;border-radius:22px;overflow:hidden;
+      text-decoration:none;color:var(--text);border:1px solid var(--border);backdrop-filter:blur(14px);
+      transition:transform .2s,box-shadow .2s}
+    .summary-box:hover{transform:translateY(-3px);box-shadow:var(--shadow)}
+    .summary-box--violet{background:linear-gradient(135deg,rgba(109,93,246,.30),rgba(193,22,94,.20))}
+    .summary-box--blue{background:linear-gradient(135deg,rgba(2,132,199,.30),rgba(37,99,235,.20))}
+    .summary-box--green{background:linear-gradient(135deg,rgba(22,163,74,.30),rgba(13,148,136,.20))}
+    .summary-box--rose{background:linear-gradient(135deg,rgba(244,63,94,.30),rgba(219,39,119,.20))}
+    .summary-icon{width:44px;height:44px;flex:none;border-radius:16px;display:grid;place-items:center;
+      background:var(--accent-gradient);color:#fff;box-shadow:0 6px 16px rgba(109,93,246,.35)}
+    .summary-text{min-width:0;flex:1}
+    .summary-text h2{font-size:14px;font-weight:600;color:var(--muted);margin:0 0 2px}
+    .summary-text p{font-size:28px;font-weight:800;line-height:1.1;margin:0}
+    .summary-deco{position:absolute;inset-inline-end:-4px;top:50%;transform:translateY(-50%);opacity:.14;pointer-events:none}
+    @media (max-width:1100px){ .dashboard-summary{grid-template-columns:repeat(2,minmax(0,1fr))} }
+    @media (max-width:900px){ .widget{grid-column:span 12 !important} }
+    @media (max-width:560px){ .dashboard-summary{grid-template-columns:minmax(0,1fr)} }
+  `],
+})
+export class DashboardPage implements OnInit {
+  i18n = inject(I18n);
+  private api = inject(Api);
+  defs = WIDGET_DEFS;
+  chartKind: ChartKind = 'area';
+  loading = signal(true);
+  failed = signal(false);
+  customizing = signal(false);
+  data = signal<DashboardData>({});
+  layout = signal<WidgetLayout[]>(this.readLocalLayout());
+  collapsed = signal<Set<string>>(new Set());
+  summaryCards = [
+    { id: 'active_services', icon: 'services', tone: 'violet', fa: 'سرویس‌های فعال', en: 'Active Services', link: '/services' },
+    { id: 'customers', icon: 'customers', tone: 'blue', fa: 'مشتریان', en: 'Customers', link: '/customers' },
+    { id: 'devices', icon: 'devices', tone: 'green', fa: 'دستگاه‌ها', en: 'Devices', link: '/devices' },
+    { id: 'monitors', icon: 'monitor', tone: 'rose', fa: 'پایشگرهای ترافیک', en: 'Traffic Monitors', link: '/monitors' },
+  ];
+
+  summaryValue(id: string): string {
+    const v = this.data().cards?.[id];
+    return v === undefined || v === null ? '—' : this.i18n.num(v);
+  }
+
+  toggleCollapse(id: string): void {
+    const next = new Set(this.collapsed());
+    if (next.has(id)) next.delete(id); else next.add(id);
+    this.collapsed.set(next);
+  }
+
+  ngOnInit(): void { this.load(); }
+
+  load(): void {
+    this.loading.set(true);
+    this.failed.set(false);
+    this.api.get<DashboardData>('dashboard/', {}, false).subscribe({
+      next: (d) => { this.data.set(d); this.loading.set(false); },
+      error: () => { this.loading.set(false); this.failed.set(true); },
+    });
+    this.api.get<{ widgets: WidgetLayout[] }>('dashboard/layout/', {}, false).subscribe({
+      next: (r) => { if (r.widgets?.length) this.layout.set(this.mergeLayout(r.widgets)); },
+      error: () => undefined,
+    });
+  }
+
+  visibleDefs() {
+    return [...this.defs]
+      .filter((d) => this.layoutOf(d.id).visible)
+      .sort((a, b) => {
+        const la = this.layoutOf(a.id); const lb = this.layoutOf(b.id);
+        return la.y - lb.y || la.x - lb.x;
+      });
+  }
+
+  layoutOf(id: string): WidgetLayout {
+    return this.layout().find((w) => w.id === id) ?? { id, x: 0, y: 99, w: 6, h: 2, visible: true };
+  }
+
+  chartOf(id: string) {
+    const charts = this.data().charts ?? {};
+    if (id === 'total-traffic') return charts['total'] ?? charts[id] ?? null;
+    if (id === 'daily-traffic') return charts['daily'] ?? charts[id] ?? null;
+    return charts[id] ?? null;
+  }
+  itemsOf(id: string) { return this.data().widgets?.find((w) => w.id === id)?.items ?? []; }
+  valueOf(id: string): string {
+    const w = this.data().widgets?.find((x) => x.id === id);
+    const v = w?.value ?? this.data().cards?.[id];
+    if (v === undefined || v === null) return '—';
+    return typeof v === 'number' && id.includes('traffic') ? this.i18n.bytes(v) : this.i18n.num(v);
+  }
+
+  toggleVisible(id: string): void {
+    this.updateLayout(id, { visible: !this.layoutOf(id).visible });
+    this.saveLayout();
+  }
+
+  startDrag(event: PointerEvent, id: string): void {
+    event.preventDefault();
+    const startX = event.clientX; const startY = event.clientY;
+    const origin = { ...this.layoutOf(id) };
+    const move = (e: PointerEvent) => {
+      const dx = Math.round((e.clientX - startX) / 90) * (document.dir === 'rtl' ? -1 : 1);
+      const dy = Math.round((e.clientY - startY) / 90);
+      this.updateLayout(id, {
+        x: Math.min(11, Math.max(0, origin.x + dx)),
+        y: Math.max(0, origin.y + dy),
+      });
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      this.saveLayout();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  }
+
+  startResize(event: PointerEvent, id: string): void {
+    event.preventDefault();
+    const startX = event.clientX; const startY = event.clientY;
+    const origin = { ...this.layoutOf(id) };
+    const move = (e: PointerEvent) => {
+      const dw = Math.round((e.clientX - startX) / 90) * (document.dir === 'rtl' ? -1 : 1);
+      const dh = Math.round((e.clientY - startY) / 110);
+      this.updateLayout(id, {
+        w: Math.min(12, Math.max(3, origin.w + dw)),
+        h: Math.min(6, Math.max(1, origin.h + dh)),
+      });
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      this.saveLayout();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  }
+
+  private updateLayout(id: string, patch: Partial<WidgetLayout>): void {
+    this.layout.update((list) => {
+      const found = list.some((w) => w.id === id);
+      const next = found
+        ? list.map((w) => (w.id === id ? { ...w, ...patch } : w))
+        : [...list, { ...this.layoutOf(id), ...patch }];
+      localStorage.setItem('flowds-dashboard-layout', JSON.stringify(next));
+      return next;
+    });
+  }
+
+  private saveLayout(): void {
+    this.api.put('dashboard/layout/', { widgets: this.layout() }).subscribe({ error: () => undefined });
+  }
+
+  private readLocalLayout(): WidgetLayout[] {
+    try {
+      const raw = localStorage.getItem('flowds-dashboard-layout');
+      if (raw) return this.mergeLayout(JSON.parse(raw) as WidgetLayout[]);
+    } catch { /* fall through to default */ }
+    return [...DEFAULT_LAYOUT];
+  }
+
+  private mergeLayout(saved: WidgetLayout[]): WidgetLayout[] {
+    return DEFAULT_LAYOUT.map((d) => ({ ...d, ...(saved.find((s) => s.id === d.id) ?? {}) }));
+  }
+}

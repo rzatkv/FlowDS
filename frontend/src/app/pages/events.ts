@@ -1,0 +1,377 @@
+import { Component, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { Api, ApiError, Paged, Toasts } from '../core/api';
+import { I18n } from '../core/i18n';
+import {
+  JALALI_MONTHS_EN, JALALI_MONTHS_FA, WEEKDAYS_FA, isoToJalali, jalaliMonthLength,
+  jalaliToIso, occasionsOn, todayJalali, toGregorian,
+} from '../core/jalali';
+import { Icon } from '../shared/icon';
+import { ConfirmDelete, Modal, Pager } from '../shared/ui';
+import { DatePicker } from '../shared/date-picker';
+
+interface CalendarEvent {
+  id: number;
+  title_fa: string;
+  title_en: string;
+  date: string;
+  description?: string | null;
+  is_holiday: boolean;
+  repeat_yearly: boolean;
+  is_official?: boolean;
+}
+
+@Component({
+  selector: 'app-events-page',
+  standalone: true,
+  imports: [FormsModule, Icon, Modal, ConfirmDelete, Pager, DatePicker],
+  template: `
+    <div class="page">
+      <div class="page-head">
+        <span class="head-icon"><app-icon name="events" [size]="24"></app-icon></span>
+        <h1>{{ i18n.t('رویدادها', 'Events') }}</h1>
+        <span style="flex:1"></span>
+        <button class="btn btn-primary" (click)="openAdd()">
+          <app-icon name="plus" [size]="17"></app-icon>{{ i18n.t('افزودن رویداد', 'Add event') }}
+        </button>
+      </div>
+
+      <section class="card ev-cal">
+        <div class="ev-head">
+          <button class="icon-btn" (click)="shiftMonth(-1)"
+                  [attr.aria-label]="i18n.t('ماه قبل', 'Previous month')">
+            <app-icon name="chevron" [size]="17"></app-icon>
+          </button>
+          <select class="input ev-sel" [value]="viewMonth()" (change)="setMonth($event)"
+                  [attr.aria-label]="i18n.t('ماه', 'Month')">
+            @for (m of months(); track $index) { <option [value]="$index + 1" [selected]="viewMonth() === $index + 1">{{ m }}</option> }
+          </select>
+          <select class="input ev-sel" [value]="viewYear()" (change)="setYear($event)"
+                  [attr.aria-label]="i18n.t('سال', 'Year')">
+            @for (y of years(); track y) { <option [value]="y" [selected]="viewYear() === y">{{ i18n.num(y) }}</option> }
+          </select>
+          <button class="icon-btn ev-next" (click)="shiftMonth(1)"
+                  [attr.aria-label]="i18n.t('ماه بعد', 'Next month')">
+            <app-icon name="chevron" [size]="17"></app-icon>
+          </button>
+          <button class="btn btn-ghost btn-sm" (click)="goToday()">{{ i18n.t('امروز', 'Today') }}</button>
+        </div>
+        <div class="ev-grid ev-week">
+          @for (d of weekdays(); track d) { <span>{{ d }}</span> }
+        </div>
+        <div class="ev-grid">
+          @for (cell of cells(); track $index) {
+            @if (cell === 0) {
+              <span class="ev-empty"></span>
+            } @else {
+              <div class="ev-day" [class.today]="isToday(cell)" [class.holiday]="dayHoliday(cell)">
+                <b>{{ i18n.num(cell) }}</b>
+                @for (title of dayTitles(cell); track title) {
+                  <span class="ev-tag">{{ title }}</span>
+                }
+              </div>
+            }
+          }
+        </div>
+      </section>
+
+      <div class="toolbar">
+        <input class="input" style="flex:1 1 220px" [(ngModel)]="search"
+               (ngModelChange)="onSearch()"
+               [placeholder]="i18n.t('جست‌وجوی رویداد…', 'Search events…')"
+               [attr.aria-label]="i18n.t('جست‌وجو', 'Search')">
+        <select class="input" style="flex:0 1 200px" [(ngModel)]="holidayFilter"
+                (ngModelChange)="load(1)" [attr.aria-label]="i18n.t('نوع رویداد', 'Event type')">
+          <option value="">{{ i18n.t('همه رویدادها', 'All events') }}</option>
+          <option value="true">{{ i18n.t('فقط تعطیلات', 'Holidays only') }}</option>
+          <option value="false">{{ i18n.t('بدون تعطیلات', 'Non-holidays') }}</option>
+        </select>
+        <select class="input" style="flex:0 1 200px" [(ngModel)]="ordering"
+                (ngModelChange)="load(1)" [attr.aria-label]="i18n.t('مرتب‌سازی', 'Ordering')">
+          <option value="date">{{ i18n.t('نزدیک‌ترین تاریخ', 'Nearest date') }}</option>
+          <option value="-date">{{ i18n.t('دورترین تاریخ', 'Farthest date') }}</option>
+          <option value="title_fa">{{ i18n.t('عنوان', 'Title') }}</option>
+        </select>
+      </div>
+
+      <section class="card">
+        @if (loading()) {
+          <p class="muted">{{ i18n.t('در حال بارگذاری…', 'Loading…') }}</p>
+        } @else if (failed()) {
+          <div class="empty">
+            <p>{{ i18n.t('رویدادها از سرور دریافت نشد.', 'Events could not be loaded from the server.') }}</p>
+            <button class="btn btn-ghost" (click)="load(page())">
+              <app-icon name="refresh" [size]="16"></app-icon>{{ i18n.t('تلاش دوباره', 'Retry') }}
+            </button>
+          </div>
+        } @else if (!rows().length) {
+          <p class="empty">{{ i18n.t('رویدادی ثبت نشده است.', 'No events yet.') }}</p>
+        } @else {
+          <div class="table-wrap">
+            <table class="tbl">
+              <thead><tr>
+                <th>{{ i18n.t('عنوان', 'Title') }}</th>
+                <th>{{ i18n.t('تاریخ', 'Date') }}</th>
+                <th>{{ i18n.t('توضیح', 'Description') }}</th>
+                <th>{{ i18n.t('تعطیل', 'Holiday') }}</th>
+                <th>{{ i18n.t('تکرار سالانه', 'Repeats yearly') }}</th>
+                <th>{{ i18n.t('عملیات', 'Operations') }}</th>
+              </tr></thead>
+              <tbody>
+                @for (row of rows(); track row.id) {
+                  <tr>
+                    <td>{{ titleOf(row) }}</td>
+                    <td>{{ i18n.date(row.date, false) }}</td>
+                    <td>{{ row.description || '—' }}</td>
+                    <td>
+                      @if (row.is_holiday) {
+                        <span class="badge bad">{{ i18n.t('تعطیل', 'Holiday') }}</span>
+                      } @else { — }
+                    </td>
+                    <td>{{ row.repeat_yearly ? i18n.t('بله', 'Yes') : i18n.t('خیر', 'No') }}</td>
+                    <td>
+                      @if (row.is_official) {
+                        <span class="badge">{{ i18n.t('مناسبت رسمی', 'Official occasion') }}</span>
+                      } @else {
+                        <span class="ops">
+                          <button class="btn btn-ghost btn-sm" (click)="openEdit(row)">
+                            <app-icon name="edit" [size]="15"></app-icon>{{ i18n.t('ویرایش', 'Edit') }}
+                          </button>
+                          <button class="btn btn-danger btn-sm" (click)="deleteTarget.set(row)">
+                            <app-icon name="trash" [size]="15"></app-icon>{{ i18n.t('حذف', 'Delete') }}
+                          </button>
+                        </span>
+                      }
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+          <app-pager [page]="page()" [count]="count()" [pageSize]="20"
+                     (pageChange)="load($event)"></app-pager>
+        }
+      </section>
+    </div>
+
+    <app-modal [open]="formOpen()"
+               [title]="editing() ? i18n.t('ویرایش رویداد', 'Edit event') : i18n.t('افزودن رویداد', 'Add event')"
+               (close)="formOpen.set(false)">
+      <div class="form-grid">
+        <div class="field">
+          <label>{{ i18n.t('عنوان فارسی', 'Persian title') }}</label>
+          <input class="input" [(ngModel)]="form.title_fa" [class.invalid]="err('title_fa')">
+          @if (err('title_fa')) { <span class="field-error">{{ err('title_fa') }}</span> }
+        </div>
+        <div class="field">
+          <label>{{ i18n.t('عنوان انگلیسی', 'English title') }}</label>
+          <input class="input" dir="ltr" [(ngModel)]="form.title_en" [class.invalid]="err('title_en')">
+          @if (err('title_en')) { <span class="field-error">{{ err('title_en') }}</span> }
+        </div>
+        <div class="field">
+          <label>{{ i18n.t('تاریخ', 'Date') }}</label>
+          <app-date-picker [value]="form.date" [invalid]="!!err('date')"
+                           (valueChange)="form.date = $event"></app-date-picker>
+          @if (err('date')) { <span class="field-error">{{ err('date') }}</span> }
+        </div>
+        <div class="field">
+          <label>{{ i18n.t('توضیح', 'Description') }}</label>
+          <input class="input" [(ngModel)]="form.description" [class.invalid]="err('description')">
+          @if (err('description')) { <span class="field-error">{{ err('description') }}</span> }
+        </div>
+        <label class="check">
+          <input type="checkbox" [(ngModel)]="form.is_holiday">
+          {{ i18n.t('تعطیل رسمی', 'Official holiday') }}
+        </label>
+        <label class="check">
+          <input type="checkbox" [(ngModel)]="form.repeat_yearly">
+          {{ i18n.t('تکرار سالانه', 'Repeat yearly') }}
+        </label>
+      </div>
+      @if (err('non_field_errors')) { <p class="field-error">{{ err('non_field_errors') }}</p> }
+      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:20px;flex-wrap:wrap">
+        <button class="btn btn-ghost" (click)="formOpen.set(false)">{{ i18n.t('انصراف', 'Cancel') }}</button>
+        <button class="btn btn-primary" [disabled]="saving()" (click)="save()">
+          {{ i18n.t('ذخیره', 'Save') }}
+        </button>
+      </div>
+    </app-modal>
+
+    @if (deleteTarget(); as row) {
+      <app-confirm-delete [open]="true" [expected]="titleOf(row)"
+                          [title]="i18n.t('حذف رویداد', 'Delete event')"
+                          (close)="deleteTarget.set(null)"
+                          (confirm)="doDelete(row)"></app-confirm-delete>
+    }
+  `,
+  styles: [`
+    .ev-cal{margin-bottom:18px}
+    .ev-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+    .ev-sel{flex:0 1 170px}
+    .ev-next{transform:scaleX(-1)}
+    :host-context([dir="rtl"]) .ev-next{transform:none}
+    :host-context([dir="rtl"]) .ev-head .icon-btn:first-child{transform:scaleX(-1)}
+    .ev-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:6px}
+    .ev-week span{text-align:center;font-size:12px;color:var(--muted);font-weight:700;padding:4px 0}
+    .ev-day{min-height:74px;border:1px solid var(--border);border-radius:14px;padding:7px;
+      background:var(--surface);display:flex;flex-direction:column;gap:3px;overflow:hidden}
+    .ev-day.today{outline:2px solid var(--accent);outline-offset:-2px}
+    .ev-day.holiday b{color:#E5484D}
+    .ev-tag{font-size:10.5px;line-height:1.5;background:var(--accent-soft);color:var(--text);
+      border-radius:7px;padding:1px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    @media (max-width:700px){.ev-day{min-height:52px;padding:5px}.ev-tag{display:none}}
+  `],
+})
+export class EventsPage {
+  i18n = inject(I18n);
+  private api = inject(Api);
+  private toasts = inject(Toasts);
+
+  rows = signal<CalendarEvent[]>([]);
+  count = signal(0);
+  page = signal(1);
+  loading = signal(true);
+  failed = signal(false);
+  formOpen = signal(false);
+  editing = signal<CalendarEvent | null>(null);
+  deleteTarget = signal<CalendarEvent | null>(null);
+  saving = signal(false);
+  errors = signal<Record<string, string[]>>({});
+
+  search = '';
+  holidayFilter = '';
+  ordering = 'date';
+  form = { title_fa: '', title_en: '', date: '', description: '', is_holiday: false, repeat_yearly: false };
+
+  private today = todayJalali();
+  viewYear = signal(this.today.jy);
+  viewMonth = signal(this.today.jm);
+  private searchTimer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor() { this.load(1); }
+
+  months(): string[] { return this.i18n.lang() === 'fa' ? JALALI_MONTHS_FA : JALALI_MONTHS_EN; }
+  weekdays(): string[] {
+    return this.i18n.lang() === 'fa' ? WEEKDAYS_FA : ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+  }
+  years(): number[] {
+    return Array.from({ length: 41 }, (_, i) => this.today.jy - 20 + i);
+  }
+  setMonth(e: Event): void { this.viewMonth.set(Number((e.target as HTMLSelectElement).value)); }
+  setYear(e: Event): void { this.viewYear.set(Number((e.target as HTMLSelectElement).value)); }
+  shiftMonth(delta: number): void {
+    let m = this.viewMonth() + delta;
+    let y = this.viewYear();
+    if (m < 1) { m = 12; y--; }
+    if (m > 12) { m = 1; y++; }
+    this.viewMonth.set(m); this.viewYear.set(y);
+  }
+  goToday(): void { this.viewYear.set(this.today.jy); this.viewMonth.set(this.today.jm); }
+
+  cells(): number[] {
+    const y = this.viewYear(); const m = this.viewMonth();
+    const g = toGregorian(y, m, 1);
+    const first = (new Date(g.gy, g.gm - 1, g.gd).getDay() + 1) % 7;
+    const length = jalaliMonthLength(y, m);
+    return [...Array(first).fill(0), ...Array.from({ length }, (_, i) => i + 1)];
+  }
+  isToday(day: number): boolean {
+    return this.viewYear() === this.today.jy && this.viewMonth() === this.today.jm && day === this.today.jd;
+  }
+  dayHoliday(day: number): boolean {
+    return occasionsOn(this.viewMonth(), day).some((o) => o.holiday)
+      || this.eventsOn(day).some((e) => e.is_holiday);
+  }
+  private eventsOn(day: number): CalendarEvent[] {
+    const iso = jalaliToIso(this.viewYear(), this.viewMonth(), day);
+    return this.rows().filter((e) => {
+      if (e.date?.slice(0, 10) === iso) return true;
+      if (!e.repeat_yearly) return false;
+      const j = isoToJalali(e.date);
+      return !!j && j.jm === this.viewMonth() && j.jd === day;
+    });
+  }
+  dayTitles(day: number): string[] {
+    const official = occasionsOn(this.viewMonth(), day)
+      .map((o) => (this.i18n.lang() === 'fa' ? o.fa : o.en));
+    return [...official, ...this.eventsOn(day).map((e) => this.titleOf(e))].slice(0, 3);
+  }
+  titleOf(row: CalendarEvent): string {
+    return this.i18n.lang() === 'fa' ? row.title_fa : (row.title_en || row.title_fa);
+  }
+  err(field: string): string { return this.errors()[field]?.[0] ?? ''; }
+
+  onSearch(): void {
+    if (this.searchTimer) clearTimeout(this.searchTimer);
+    this.searchTimer = setTimeout(() => this.load(1), 350);
+  }
+
+  load(page: number): void {
+    this.page.set(page);
+    this.loading.set(true);
+    this.failed.set(false);
+    const params: Record<string, string | number> = {
+      page, page_size: 20, ordering: this.ordering,
+    };
+    if (this.search.trim()) params['search'] = this.search.trim();
+    if (this.holidayFilter) params['is_holiday'] = this.holidayFilter;
+    this.api.get<Paged<CalendarEvent>>('calendar/events/', params, false).subscribe({
+      next: (res) => { this.rows.set(res.results); this.count.set(res.count); this.loading.set(false); },
+      error: () => { this.loading.set(false); this.failed.set(true); },
+    });
+  }
+
+  openAdd(): void {
+    this.editing.set(null);
+    this.form = {
+      title_fa: '', title_en: '', date: jalaliToIso(this.today.jy, this.today.jm, this.today.jd),
+      description: '', is_holiday: false, repeat_yearly: false,
+    };
+    this.errors.set({});
+    this.formOpen.set(true);
+  }
+  openEdit(row: CalendarEvent): void {
+    this.editing.set(row);
+    this.form = {
+      title_fa: row.title_fa, title_en: row.title_en, date: row.date?.slice(0, 10) ?? '',
+      description: row.description ?? '', is_holiday: row.is_holiday,
+      repeat_yearly: row.repeat_yearly,
+    };
+    this.errors.set({});
+    this.formOpen.set(true);
+  }
+  save(): void {
+    const local: Record<string, string[]> = {};
+    if (!this.form.title_fa.trim()) local['title_fa'] = [this.i18n.t('عنوان فارسی الزامی است.', 'Persian title is required.')];
+    if (!this.form.title_en.trim()) local['title_en'] = [this.i18n.t('عنوان انگلیسی الزامی است.', 'English title is required.')];
+    if (!this.form.date) local['date'] = [this.i18n.t('تاریخ را انتخاب کنید.', 'Choose a date.')];
+    if (Object.keys(local).length) { this.errors.set(local); return; }
+    this.saving.set(true);
+    const payload = { ...this.form, title_fa: this.form.title_fa.trim(), title_en: this.form.title_en.trim() };
+    const req = this.editing()
+      ? this.api.patch(`calendar/events/${this.editing()!.id}/`, payload)
+      : this.api.post('calendar/events/', payload);
+    req.subscribe({
+      next: () => {
+        this.saving.set(false);
+        this.formOpen.set(false);
+        this.toasts.ok(this.i18n.t('رویداد ذخیره شد.', 'Event saved.'));
+        this.load(this.page());
+      },
+      error: (e: unknown) => {
+        this.saving.set(false);
+        this.errors.set((e as ApiError).fields ?? {});
+      },
+    });
+  }
+  doDelete(row: CalendarEvent): void {
+    this.api.delete(`calendar/events/${row.id}/`).subscribe({
+      next: () => {
+        this.deleteTarget.set(null);
+        this.toasts.ok(this.i18n.t('رویداد حذف شد.', 'Event deleted.'));
+        this.load(this.page());
+      },
+      error: () => this.deleteTarget.set(null),
+    });
+  }
+}

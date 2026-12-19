@@ -1,0 +1,721 @@
+import { Component, OnInit, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { Api, ApiError, Toasts } from '../core/api';
+import { Auth, StaffUser } from '../core/auth';
+import { DICT, I18n, Lang, SUPPORTED_LANGS, TRANSLATIONS } from '../core/i18n';
+import { Modal } from '../shared/ui';
+import { Theme } from '../core/theme';
+import { Icon } from '../shared/icon';
+
+type SettingsTab = 'general' | 'captcha' | 'sms' | 'theme' | 'session' | 'languages';
+
+function pick(obj: Record<string, unknown>, keys: string[]): unknown {
+  for (const k of keys) if (obj[k] !== undefined && obj[k] !== null) return obj[k];
+  return undefined;
+}
+function asBool(v: unknown): boolean { return v === true || v === 'true' || v === 1; }
+function asText(v: unknown): string { return typeof v === 'string' ? v : v === undefined || v === null ? '' : String(v); }
+
+@Component({
+  selector: 'app-settings-page', standalone: true,
+  imports: [FormsModule, Icon, Modal],
+  template: `
+  <section class="page">
+    <div class="page-head">
+      <span class="head-icon"><app-icon name="settings" [size]="26" /></span>
+      <div style="flex:1;min-width:160px"><h1>{{ i18n.d('settings') }}</h1></div>
+      <button type="button" class="btn btn-primary" [disabled]="busy() || loading()" (click)="save()">
+        <app-icon name="check" [size]="18" />{{ i18n.d('save') }}
+      </button>
+    </div>
+
+    @if (loading()) { <p class="empty">{{ i18n.d('loading') }}</p> }
+    @else {
+    <div class="card">
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab-btn" [class.active]="tab() === 'general'" (click)="tab.set('general')">
+          <app-icon name="globe" [size]="17" /> {{ i18n.t('عمومی و زبان', 'General & language') }}
+        </button>
+        <button type="button" class="tab-btn" [class.active]="tab() === 'captcha'" (click)="tab.set('captcha')">
+          <app-icon name="shield" [size]="17" /> {{ i18n.t('کپچا', 'Captcha') }}
+        </button>
+        <button type="button" class="tab-btn" [class.active]="tab() === 'sms'" (click)="tab.set('sms')">
+          <app-icon name="sms" [size]="17" /> {{ i18n.t('پیامک', 'SMS') }}
+        </button>
+        <button type="button" class="tab-btn" [class.active]="tab() === 'theme'" (click)="tab.set('theme')">
+          <app-icon name="palette" [size]="17" /> {{ i18n.d('theme') }}
+        </button>
+        <button type="button" class="tab-btn" [class.active]="tab() === 'session'" (click)="tab.set('session')">
+          <app-icon name="lock" [size]="17" /> {{ i18n.t('نشست پرسنل', 'Staff session') }}
+        </button>
+        <button type="button" class="tab-btn" [class.active]="tab() === 'languages'" (click)="tab.set('languages')">
+          <app-icon name="globe" [size]="17" /> {{ i18n.t('مدیریت زبان‌ها', 'Language management') }}
+        </button>
+      </div>
+
+      @if (tab() === 'general') {
+        <div class="form-grid">
+          <div class="field">
+            <label>{{ i18n.t('نام پنل (فارسی)', 'Panel name (Persian)') }}</label>
+            <input class="input" [(ngModel)]="form.panel_name_fa" name="panel_name_fa" autocomplete="off">
+          </div>
+          <div class="field">
+            <label>{{ i18n.t('نام پنل (انگلیسی)', 'Panel name (English)') }}</label>
+            <input class="input" dir="ltr" [(ngModel)]="form.panel_name_en" name="panel_name_en" autocomplete="off">
+          </div>
+          <div class="field">
+            <label>{{ i18n.d('language') }}</label>
+            <select class="input" [value]="form.language" (change)="setLanguage($any($event.target).value)">
+              @for (l of langs; track l.code) {
+                <option [value]="l.code">{{ l.native }}</option>
+              }
+            </select>
+          </div>
+        </div>
+      }
+
+      @if (tab() === 'captcha') {
+        <div style="display:grid;gap:22px">
+          <div>
+            <label class="check">
+              <input type="checkbox" [(ngModel)]="form.google_captcha_enabled" name="google_captcha_enabled">
+              <app-icon name="google" [size]="19" />
+              <span>{{ i18n.t('کپچای گوگل', 'Google captcha') }}</span>
+            </label>
+            <div class="form-grid" style="margin-top:14px">
+              <div class="field">
+                <label>{{ i18n.t('کلید سایت', 'Site key') }}</label>
+                <input class="input mono" dir="ltr" [(ngModel)]="form.google_captcha_site_key"
+                       name="google_captcha_site_key" autocomplete="off"
+                       [class.invalid]="!!errors()['google_captcha_site_key']">
+                @if (errors()['google_captcha_site_key']) { <span class="field-error">{{ errors()['google_captcha_site_key'][0] }}</span> }
+              </div>
+              <div class="field">
+                <label>{{ i18n.t('کلید محرمانه', 'Secret key') }}</label>
+                <input class="input mono" dir="ltr" type="password" [(ngModel)]="form.google_captcha_secret"
+                       name="google_captcha_secret" autocomplete="new-password"
+                       [placeholder]="secretSaved.google ? i18n.t('ذخیره شده است؛ برای تغییر مقدار جدید وارد کنید', 'Saved; enter a new value to change it') : ''"
+                       [class.invalid]="!!errors()['google_captcha_secret']">
+                @if (errors()['google_captcha_secret']) { <span class="field-error">{{ errors()['google_captcha_secret'][0] }}</span> }
+              </div>
+            </div>
+          </div>
+          <label class="check">
+            <input type="checkbox" [(ngModel)]="form.custom_captcha_enabled" name="custom_captcha_enabled">
+            <app-icon name="shield" [size]="19" />
+            <span>{{ i18n.t('کپچای سفارشی', 'Custom captcha') }}</span>
+          </label>
+        </div>
+      }
+
+      @if (tab() === 'sms') {
+        <div style="display:grid;gap:18px">
+          <div class="field" style="max-width:360px">
+            <label>{{ i18n.t('ارائه‌دهنده پیامک', 'SMS provider') }}</label>
+            <select class="input" [(ngModel)]="form.sms_provider" name="sms_provider">
+              <option value="melipayamak">{{ i18n.t('ملی پیامک', 'Melipayamak') }}</option>
+              <option value="ippanel">IPPanel</option>
+            </select>
+          </div>
+
+          @if (form.sms_provider === 'melipayamak') {
+            <div class="form-grid">
+              <div class="field">
+                <label>{{ i18n.t('نام کاربری ملی پیامک', 'Melipayamak username') }}</label>
+                <input class="input" dir="ltr" [(ngModel)]="form.sms_username" name="sms_username" autocomplete="off">
+              </div>
+              <div class="field">
+                <label>{{ i18n.t('رمز عبور ملی پیامک', 'Melipayamak password') }}</label>
+                <input class="input" dir="ltr" type="password" [(ngModel)]="form.sms_password" name="sms_password"
+                       autocomplete="new-password"
+                       [placeholder]="secretSaved.smsPassword ? i18n.t('ذخیره شده است؛ برای تغییر مقدار جدید وارد کنید', 'Saved; enter a new value to change it') : ''">
+              </div>
+              <div class="field">
+                <label>{{ i18n.t('شماره ارسال‌کننده', 'Sender number') }}</label>
+                <input class="input" dir="ltr" [(ngModel)]="form.sms_from" name="sms_from" autocomplete="off">
+              </div>
+            </div>
+          } @else {
+            <div class="form-grid">
+              <div class="field">
+                <label>{{ i18n.t('کلید API آی‌پی‌پنل', 'IPPanel API key') }}</label>
+                <input class="input mono" dir="ltr" type="password" [(ngModel)]="form.sms_api_key" name="sms_api_key"
+                       autocomplete="new-password"
+                       [placeholder]="secretSaved.smsApiKey ? i18n.t('ذخیره شده است؛ برای تغییر مقدار جدید وارد کنید', 'Saved; enter a new value to change it') : ''">
+              </div>
+              <div class="field">
+                <label>{{ i18n.t('شماره ارسال‌کننده', 'Sender number') }}</label>
+                <input class="input" dir="ltr" [(ngModel)]="form.sms_from" name="sms_from" autocomplete="off">
+              </div>
+              <div class="field">
+                <label>{{ i18n.t('کد پترن', 'Pattern code') }}</label>
+                <input class="input mono" dir="ltr" [(ngModel)]="form.sms_pattern" name="sms_pattern" autocomplete="off">
+              </div>
+            </div>
+          }
+
+          <div class="field">
+            <label>{{ i18n.t('قالب پیامک اعلان ترافیک', 'Traffic alert SMS template') }}</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+              @for (v of smsVars; track v) {
+                <button type="button" class="btn btn-sm mono" dir="ltr" (click)="insertVar(v)">{{ v }}</button>
+              }
+            </div>
+            <textarea #smsTemplate class="input" rows="4" [(ngModel)]="form.sms_template" name="sms_template"
+                      [placeholder]="i18n.t('متن پیامک با متغیرهای بالا', 'SMS text using the variables above')"></textarea>
+            <span class="muted">{{ i18n.t('متغیرها هنگام ارسال با نام سرور، درصد مصرف و نام مشتری جایگزین می‌شوند.', 'Variables are replaced with the server name, usage percent and client name when sending.') }}</span>
+          </div>
+        </div>
+      }
+
+      @if (tab() === 'theme') {
+        <div style="display:grid;gap:20px">
+          <div class="field">
+            <label>{{ i18n.t('حالت نمایش', 'Display mode') }}</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button type="button" class="btn" [class.btn-primary]="theme.mode() === 'light'" (click)="theme.setMode('light')">
+                <app-icon name="sun" [size]="18" />{{ i18n.t('روشن', 'Light') }}
+              </button>
+              <button type="button" class="btn" [class.btn-primary]="theme.mode() === 'dark'" (click)="theme.setMode('dark')">
+                <app-icon name="moon" [size]="18" />{{ i18n.t('تیره', 'Dark') }}
+              </button>
+              <button type="button" class="btn" [class.btn-primary]="theme.mode() === 'auto'" (click)="theme.setMode('auto')">
+                <app-icon name="auto-theme" [size]="18" />{{ i18n.t('خودکار', 'Auto') }}
+              </button>
+            </div>
+          </div>
+          <div class="field">
+            <label>{{ i18n.t('رنگ تم', 'Theme color') }} ({{ i18n.num(theme.presets.length) }})</label>
+            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:12px;max-width:720px">
+              @for (preset of theme.presets; track preset.id) {
+                <button type="button" (click)="theme.setPreset(preset.id)"
+                        [attr.aria-label]="preset.id" [title]="preset.id"
+                        [style.background]="preset.light.gradient"
+                        [style.outline]="theme.preset() === preset.id ? '3px solid var(--accent)' : 'none'"
+                        [style.outline-offset]="'3px'"
+                        style="width:52px;height:52px;border-radius:50%;border:none;cursor:pointer;display:grid;place-items:center;color:#fff">
+                  @if (theme.preset() === preset.id) { <app-icon name="check" [size]="22" /> }
+                </button>
+              }
+            </div>
+          </div>
+        </div>
+      }
+
+      @if (tab() === 'session') {
+        <div class="form-grid">
+          <div class="field">
+            <label>{{ i18n.t('مدت نشست پرسنل (ساعت)', 'Staff session duration (hours)') }}</label>
+            <input class="input" type="number" min="1" max="720" step="1" dir="ltr"
+                   [(ngModel)]="form.session_duration_hours" name="session_duration_hours"
+                   [class.invalid]="!!errors()['session_duration_hours']">
+            @if (errors()['session_duration_hours']) { <span class="field-error">{{ errors()['session_duration_hours'][0] }}</span> }
+            <span class="muted">{{ i18n.t('پس از این مدت، پرسنل باید دوباره وارد شوند.', 'After this duration, staff must sign in again.') }}</span>
+          </div>
+        </div>
+      }
+
+      @if (tab() === 'languages') {
+        <div style="display:grid;gap:16px">
+          <div class="toolbar" style="margin:0">
+            <select class="input" style="flex:0 1 220px" [(ngModel)]="editLang" name="editLang"
+                    (ngModelChange)="langPage.set(1)"
+                    [attr.aria-label]="i18n.t('زبان ویرایش', 'Language to edit')">
+              @for (l of langs; track l.code) {
+                <option [value]="l.code">{{ l.native }}</option>
+              }
+            </select>
+            <input class="input" style="flex:1 1 220px" [(ngModel)]="langSearch" name="langSearch"
+                   (ngModelChange)="langPage.set(1)"
+                   [placeholder]="i18n.t('جست‌وجوی متن…', 'Search text…')"
+                   [attr.aria-label]="i18n.t('جست‌وجو', 'Search')">
+            <button type="button" class="btn btn-ghost" (click)="resetLanguage()">
+              <app-icon name="refresh" [size]="16" />{{ i18n.t('بازنشانی به پیش‌فرض', 'Reset to default') }}
+            </button>
+          </div>
+          <div class="table-wrap">
+            <table class="tbl">
+              <thead><tr>
+                <th>{{ i18n.t('متن منبع', 'Source text') }}</th>
+                <th>{{ i18n.t('ترجمه فعلی', 'Current translation') }}</th>
+                <th>{{ i18n.d('operations') }}</th>
+              </tr></thead>
+              <tbody>
+                @for (key of langKeysPage(); track key) {
+                  <tr>
+                    <td dir="ltr" style="text-align:start">{{ key }}</td>
+                    <td>{{ currentText(key) }}</td>
+                    <td>
+                      <button type="button" class="btn btn-ghost btn-sm" (click)="openEditText(key)">
+                        <app-icon name="edit" [size]="15" />{{ i18n.d('edit') }}
+                      </button>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+            <button type="button" class="btn btn-ghost btn-sm" [disabled]="langPage() <= 1"
+                    (click)="langPage.set(langPage() - 1)">{{ i18n.t('قبلی', 'Previous') }}</button>
+            <span class="muted">{{ i18n.num(langPage()) }} / {{ i18n.num(langPages()) }}</span>
+            <button type="button" class="btn btn-ghost btn-sm" [disabled]="langPage() >= langPages()"
+                    (click)="langPage.set(langPage() + 1)">{{ i18n.t('بعدی', 'Next') }}</button>
+          </div>
+        </div>
+      }
+
+      <div style="display:flex;justify-content:flex-end;margin-top:24px">
+        <button type="button" class="btn btn-primary" [disabled]="busy()" (click)="save()">
+          <app-icon name="check" [size]="18" />{{ i18n.d('save') }}
+        </button>
+      </div>
+    </div>
+    }
+    <app-modal [open]="editTextKey() !== ''" [title]="i18n.t('ویرایش ترجمه', 'Edit translation')"
+               (close)="editTextKey.set('')">
+      <div class="field">
+        <label>{{ i18n.t('متن منبع', 'Source text') }}</label>
+        <p dir="ltr" style="text-align:start;margin:0">{{ editTextKey() }}</p>
+      </div>
+      <div class="field" style="margin-top:14px">
+        <label>{{ i18n.t('ترجمه', 'Translation') }}</label>
+        <textarea class="input" rows="3" [(ngModel)]="editTextValue" name="editTextValue"></textarea>
+      </div>
+      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:20px;flex-wrap:wrap">
+        <button type="button" class="btn btn-ghost" (click)="editTextKey.set('')">{{ i18n.d('cancel') }}</button>
+        <button type="button" class="btn btn-primary" [disabled]="busy()" (click)="saveText()">
+          {{ i18n.d('save') }}
+        </button>
+      </div>
+    </app-modal>
+  </section>`,
+})
+export class SettingsPage implements OnInit {
+  i18n = inject(I18n);
+  theme = inject(Theme);
+  private api = inject(Api);
+  private toasts = inject(Toasts);
+  readonly langs = SUPPORTED_LANGS;
+  readonly smsVars = ['%servername%', '%percentage%', '%clientname%'];
+  tab = signal<SettingsTab>('general');
+  loading = signal(true);
+  busy = signal(false);
+  errors = signal<Record<string, string[]>>({});
+  secretSaved = { google: false, smsPassword: false, smsApiKey: false };
+  editLang: Lang = 'fa';
+  langSearch = '';
+  langPage = signal(1);
+  editTextKey = signal('');
+  editTextValue = '';
+  form = {
+    panel_name_fa: '', panel_name_en: '', language: 'fa' as Lang,
+    google_captcha_enabled: false, google_captcha_site_key: '', google_captcha_secret: '',
+    custom_captcha_enabled: false,
+    sms_provider: 'melipayamak', sms_username: '', sms_password: '',
+    sms_from: '', sms_api_key: '', sms_pattern: '', sms_template: '', session_duration_hours: 24,
+  };
+
+  ngOnInit(): void {
+    this.api.get<Record<string, unknown>>('settings/').subscribe({
+      next: (s) => { this.apply(s ?? {}); this.loading.set(false); },
+      error: () => this.loading.set(false),
+    });
+  }
+
+  private apply(s: Record<string, unknown>): void {
+    this.form.panel_name_fa = asText(pick(s, ['panel_name_fa', 'panel_name']));
+    this.form.panel_name_en = asText(pick(s, ['panel_name_en']));
+    const lang = asText(pick(s, ['language', 'lang']));
+    this.form.language = SUPPORTED_LANGS.some((l) => l.code === lang) ? (lang as Lang) : 'fa';
+    this.form.google_captcha_enabled = asBool(pick(s, ['google_captcha_enabled', 'captcha_google_enabled']));
+    this.form.google_captcha_site_key = asText(pick(s, ['google_captcha_site_key', 'captcha_google_site_key']));
+    this.form.custom_captcha_enabled = asBool(pick(s, ['custom_captcha_enabled', 'captcha_custom_enabled']));
+    const provider = asText(pick(s, ['sms_provider']));
+    this.form.sms_provider = provider === 'ippanel' ? 'ippanel' : 'melipayamak';
+    this.form.sms_username = asText(pick(s, ['sms_username']));
+    this.form.sms_from = asText(pick(s, ['sms_from', 'sms_sender', 'sms_from_number']));
+    this.form.sms_pattern = asText(pick(s, ['sms_pattern', 'sms_pattern_code']));
+    this.form.sms_template = asText(pick(s, ['sms_template']));
+    const sessionHours = Number(pick(s, ['session_hours', 'session_duration_hours']));
+    if (Number.isFinite(sessionHours) && sessionHours > 0) this.form.session_duration_hours = sessionHours;
+    this.secretSaved.google = asBool(pick(s, ['google_captcha_secret_set', 'has_google_captcha_secret']));
+    this.secretSaved.smsPassword = asBool(pick(s, ['sms_password_set', 'has_sms_password']));
+    this.secretSaved.smsApiKey = asBool(pick(s, ['sms_api_key_set', 'has_sms_api_key']));
+    // Write-only secrets are never populated from the server.
+    this.form.google_captcha_secret = '';
+    this.form.sms_password = '';
+    this.form.sms_api_key = '';
+  }
+
+  setLanguage(value: string): void {
+    const lang: Lang = SUPPORTED_LANGS.some((l) => l.code === value) ? (value as Lang) : 'fa';
+    this.form.language = lang;
+    this.i18n.setLang(lang);
+  }
+
+  insertVar(variable: string): void {
+    this.form.sms_template = `${this.form.sms_template}${variable}`;
+  }
+
+  private allKeys(): string[] {
+    const keys = new Set<string>();
+    for (const table of Object.values(TRANSLATIONS)) {
+      for (const k of Object.keys(table ?? {})) keys.add(k);
+    }
+    for (const entry of Object.values(DICT)) keys.add(entry.en);
+    return [...keys].sort();
+  }
+  private filteredKeys(): string[] {
+    const q = this.langSearch.trim().toLowerCase();
+    const keys = this.allKeys();
+    if (!q) return keys;
+    return keys.filter((k) => k.toLowerCase().includes(q)
+      || this.currentText(k).toLowerCase().includes(q));
+  }
+  langPages(): number { return Math.max(1, Math.ceil(this.filteredKeys().length / 20)); }
+  langKeysPage(): string[] {
+    const start = (this.langPage() - 1) * 20;
+    return this.filteredKeys().slice(start, start + 20);
+  }
+  currentText(key: string): string {
+    const override = this.i18n.overrides()[this.editLang]?.[key];
+    if (override) return override;
+    if (this.editLang === 'en') return key;
+    if (this.editLang === 'fa') {
+      const entry = Object.values(DICT).find((e) => e.en === key);
+      return entry ? entry.fa : key;
+    }
+    return TRANSLATIONS[this.editLang]?.[key] ?? key;
+  }
+  openEditText(key: string): void {
+    this.editTextKey.set(key);
+    this.editTextValue = this.currentText(key);
+  }
+  saveText(): void {
+    const key = this.editTextKey();
+    if (!key) return;
+    const overrides = { ...(this.i18n.overrides()[this.editLang] ?? {}), [key]: this.editTextValue };
+    this.busy.set(true);
+    this.api.patch(`i18n/${this.editLang}/`, { overrides }).subscribe({
+      next: () => {
+        this.busy.set(false);
+        this.i18n.setOverrides(this.editLang, overrides);
+        this.editTextKey.set('');
+        this.toasts.ok(this.i18n.t('ترجمه ذخیره شد.', 'Translation saved.'));
+      },
+      error: () => this.busy.set(false),
+    });
+  }
+  resetLanguage(): void {
+    this.busy.set(true);
+    this.api.patch(`i18n/${this.editLang}/`, { reset: true, overrides: {} }).subscribe({
+      next: () => {
+        this.busy.set(false);
+        this.i18n.setOverrides(this.editLang, {});
+        this.toasts.ok(this.i18n.t('ترجمه‌ها به پیش‌فرض بازگشت.', 'Translations reset to default.'));
+      },
+      error: () => this.busy.set(false),
+    });
+  }
+
+  save(): void {
+    if (this.busy()) return;
+    this.busy.set(true); this.errors.set({});
+    const body: Record<string, unknown> = {
+      panel_name_fa: this.form.panel_name_fa.trim(),
+      panel_name_en: this.form.panel_name_en.trim(),
+      language: this.form.language,
+      google_captcha_enabled: this.form.google_captcha_enabled,
+      google_captcha_site_key: this.form.google_captcha_site_key.trim(),
+      custom_captcha_enabled: this.form.custom_captcha_enabled,
+      sms_provider: this.form.sms_provider,
+      sms_username: this.form.sms_username.trim(),
+      sms_from: this.form.sms_from.trim(),
+      sms_pattern: this.form.sms_pattern.trim(),
+      sms_template: this.form.sms_template,
+      session_hours: Math.min(720, Math.max(1, Math.round(this.form.session_duration_hours || 24))),
+    };
+    // Only non-empty secret fields are sent, so saved secrets stay untouched.
+    if (this.form.google_captcha_secret) body['google_captcha_secret'] = this.form.google_captcha_secret;
+    if (this.form.sms_password) body['sms_password'] = this.form.sms_password;
+    if (this.form.sms_api_key) body['sms_api_key'] = this.form.sms_api_key;
+    this.api.patch<Record<string, unknown>>('settings/', body).subscribe({
+      next: (s) => {
+        this.busy.set(false);
+        if (s && typeof s === 'object') this.apply(s);
+        this.i18n.setLang(this.form.language);
+        this.toasts.ok(this.i18n.t('تنظیمات ذخیره شد.', 'Settings saved.'));
+      },
+      error: (e: ApiError) => { this.busy.set(false); this.errors.set(e.fields ?? {}); },
+    });
+  }
+}
+
+@Component({
+  selector: 'app-profile-page', standalone: true,
+  imports: [FormsModule, Icon],
+  template: `
+  <section class="page">
+    <div class="page-head">
+      <span class="head-icon"><app-icon name="profile" [size]="26" /></span>
+      <div style="flex:1;min-width:160px"><h1>{{ i18n.d('profile') }}</h1></div>
+    </div>
+
+    @if (loading()) { <p class="empty">{{ i18n.d('loading') }}</p> }
+    @else {
+    <div style="display:grid;gap:16px">
+      <form class="card" (ngSubmit)="saveProfile()">
+        <h2 style="margin-top:0;display:flex;gap:8px;align-items:center">
+          <app-icon name="profile" [size]="21" />{{ i18n.t('اطلاعات پروفایل', 'Profile information') }}
+        </h2>
+        <div class="form-grid">
+          <div class="field">
+            <label>{{ i18n.t('نام کاربری', 'Username') }}</label>
+            <input class="input" dir="ltr" [(ngModel)]="form.username" name="username" required
+                   [class.invalid]="!!errors()['username']" autocomplete="username">
+            @if (errors()['username']) { <span class="field-error">{{ errors()['username'][0] }}</span> }
+          </div>
+          <div class="field">
+            <label>{{ i18n.t('عکس کاربری', 'Profile photo') }}</label>
+            <span style="display:flex;align-items:center;gap:10px">
+              @if (avatarPreview()) { <img [src]="avatarPreview()" alt="" width="48" height="48" style="border-radius:16px;object-fit:cover"> }
+              <input class="input" type="file" accept="image/png,image/jpeg,image/webp" (change)="pickAvatar($event)">
+            </span>
+            @if (errors()['avatar']) { <span class="field-error">{{ errors()['avatar'][0] }}</span> }
+          </div>
+          <div class="field">
+            <label>{{ i18n.t('نام', 'First name') }}</label>
+            <input class="input" [(ngModel)]="form.first_name" name="first_name" autocomplete="given-name">
+          </div>
+          <div class="field">
+            <label>{{ i18n.t('نام خانوادگی', 'Last name') }}</label>
+            <input class="input" [(ngModel)]="form.last_name" name="last_name" autocomplete="family-name">
+          </div>
+          <div class="field">
+            <label>{{ i18n.t('ایمیل', 'Email') }}</label>
+            <input class="input" dir="ltr" type="email" [(ngModel)]="form.email" name="email"
+                   [class.invalid]="!!errors()['email']" autocomplete="email">
+            @if (errors()['email']) { <span class="field-error">{{ errors()['email'][0] }}</span> }
+          </div>
+          <div class="field">
+            <label>{{ i18n.t('شماره همراه', 'Phone') }}</label>
+            <input class="input" dir="ltr" type="tel" [(ngModel)]="form.phone" name="phone"
+                   [class.invalid]="!!errors()['phone']" autocomplete="tel">
+            @if (errors()['phone']) { <span class="field-error">{{ errors()['phone'][0] }}</span> }
+          </div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;margin-top:18px">
+          <button type="submit" class="btn btn-primary" [disabled]="busy()">
+            <app-icon name="check" [size]="18" />{{ i18n.d('save') }}
+          </button>
+        </div>
+      </form>
+
+      <form class="card" (ngSubmit)="changePassword()">
+        <h2 style="margin-top:0;display:flex;gap:8px;align-items:center">
+          <app-icon name="lock" [size]="21" />{{ i18n.t('تغییر رمز عبور', 'Change password') }}
+        </h2>
+        <div class="form-grid">
+          <div class="field">
+            <label>{{ i18n.t('رمز عبور فعلی', 'Current password') }}</label>
+            <input class="input" dir="ltr" type="password" [(ngModel)]="password.current" name="current_password"
+                   required autocomplete="current-password" [class.invalid]="!!errors()['current_password']">
+            @if (errors()['current_password']) { <span class="field-error">{{ errors()['current_password'][0] }}</span> }
+          </div>
+          <div class="field">
+            <label>{{ i18n.t('رمز عبور جدید', 'New password') }}</label>
+            <input class="input" dir="ltr" type="password" [(ngModel)]="password.next" name="new_password"
+                   required autocomplete="new-password" [class.invalid]="!!errors()['new_password']">
+            @if (errors()['new_password']) { <span class="field-error">{{ errors()['new_password'][0] }}</span> }
+          </div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;margin-top:18px">
+          <button type="submit" class="btn btn-primary" [disabled]="busy() || !password.current || !password.next">
+            <app-icon name="lock" [size]="18" />{{ i18n.t('تغییر رمز عبور', 'Change password') }}
+          </button>
+        </div>
+      </form>
+
+      <div class="card">
+        <h2 style="margin-top:0;display:flex;gap:8px;align-items:center">
+          <app-icon name="shield" [size]="21" />{{ i18n.t('تأیید دو مرحله‌ای', 'Two-factor authentication') }}
+          @if (twoFactor()) { <span class="badge ok">{{ i18n.t('فعال', 'Enabled') }}</span> }
+          @else { <span class="badge warn">{{ i18n.t('غیرفعال', 'Disabled') }}</span> }
+        </h2>
+
+        @if (!twoFactor() && !setup()) {
+          <p class="muted">{{ i18n.t('با فعال‌سازی، هنگام ورود علاوه بر رمز عبور کد یک‌بارمصرف برنامه احراز هویت هم لازم است.', 'When enabled, signing in also requires a one-time code from your authenticator app.') }}</p>
+          <button type="button" class="btn btn-primary" [disabled]="busy()" (click)="startSetup()">
+            <app-icon name="shield" [size]="18" />{{ i18n.t('شروع فعال‌سازی', 'Start setup') }}
+          </button>
+        }
+
+        @if (setup()) {
+          <p>{{ i18n.t('کلید زیر را در برنامه احراز هویت وارد کنید یا نشانی را اسکن کنید، سپس کد شش‌رقمی را وارد کنید:', 'Enter the secret below in your authenticator app or scan the URL, then enter the six-digit code:') }}</p>
+          <div class="field">
+            <label>{{ i18n.t('کلید محرمانه', 'Secret key') }}</label>
+            <span style="display:flex;gap:6px">
+              <input class="input mono" dir="ltr" readonly [value]="setup()!.secret" style="flex:1;min-width:0">
+              <button type="button" class="btn btn-sm icon-btn" (click)="copy(setup()!.secret)"
+                      [attr.aria-label]="i18n.t('کپی', 'Copy')"><app-icon name="copy" [size]="17" /></button>
+            </span>
+          </div>
+          <div class="field" style="margin-top:14px">
+            <label>{{ i18n.t('نشانی احراز هویت', 'Authenticator URL') }}</label>
+            <span style="display:flex;gap:6px">
+              <input class="input mono" dir="ltr" readonly [value]="setup()!.otpauth_url" style="flex:1;min-width:0">
+              <button type="button" class="btn btn-sm icon-btn" (click)="copy(setup()!.otpauth_url)"
+                      [attr.aria-label]="i18n.t('کپی', 'Copy')"><app-icon name="copy" [size]="17" /></button>
+            </span>
+          </div>
+          <form (ngSubmit)="enable()" style="margin-top:16px">
+            <div class="field" style="max-width:280px">
+              <label>{{ i18n.t('کد تأیید', 'Verification code') }}</label>
+              <input class="input mono" dir="ltr" inputmode="numeric" autocomplete="one-time-code"
+                     [(ngModel)]="code" name="code" required [class.invalid]="!!errors()['code']">
+              @if (errors()['code']) { <span class="field-error">{{ errors()['code'][0] }}</span> }
+            </div>
+            <div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap">
+              <button type="submit" class="btn btn-primary" [disabled]="busy() || !code.trim()">
+                <app-icon name="check" [size]="18" />{{ i18n.t('فعال‌سازی', 'Enable') }}
+              </button>
+              <button type="button" class="btn" (click)="setup.set(null); code = ''">{{ i18n.d('cancel') }}</button>
+            </div>
+          </form>
+        }
+
+        @if (twoFactor()) {
+          <form (ngSubmit)="disable()">
+            <div class="field" style="max-width:280px">
+              <label>{{ i18n.t('کد تأیید برای غیرفعال‌سازی', 'Verification code to disable') }}</label>
+              <input class="input mono" dir="ltr" inputmode="numeric" autocomplete="one-time-code"
+                     [(ngModel)]="code" name="disable_code" required [class.invalid]="!!errors()['code']">
+              @if (errors()['code']) { <span class="field-error">{{ errors()['code'][0] }}</span> }
+            </div>
+            <button type="submit" class="btn btn-danger" style="margin-top:16px" [disabled]="busy() || !code.trim()">
+              <app-icon name="x" [size]="18" />{{ i18n.t('غیرفعال‌سازی تأیید دو مرحله‌ای', 'Disable two-factor authentication') }}
+            </button>
+          </form>
+        }
+      </div>
+    </div>
+    }
+  </section>`,
+})
+export class ProfilePage implements OnInit {
+  i18n = inject(I18n);
+  private api = inject(Api);
+  private auth = inject(Auth);
+  private toasts = inject(Toasts);
+  loading = signal(true);
+  busy = signal(false);
+  errors = signal<Record<string, string[]>>({});
+  twoFactor = signal(false);
+  setup = signal<{ secret: string; otpauth_url: string } | null>(null);
+  form = { username: '', email: '', phone: '', first_name: '', last_name: '' };
+  avatarFile: File | null = null;
+  avatarPreview = signal('');
+
+  pickAvatar(event: Event): void {
+    const file = (event.target as HTMLInputElement).files?.[0] ?? null;
+    this.avatarFile = file;
+    if (file) this.avatarPreview.set(URL.createObjectURL(file));
+  }
+  password = { current: '', next: '' };
+  code = '';
+
+  ngOnInit(): void {
+    this.api.get<StaffUser>('auth/me/').subscribe({
+      next: (u) => { this.apply(u); this.loading.set(false); },
+      error: () => this.loading.set(false),
+    });
+  }
+
+  private apply(u: StaffUser): void {
+    this.form = {
+      username: u.username ?? '', email: u.email ?? '', phone: u.phone ?? '',
+      first_name: u.first_name ?? '', last_name: u.last_name ?? '',
+    };
+    this.twoFactor.set(!!u.two_factor_enabled);
+    this.avatarPreview.set(u.avatar_url ?? '');
+    this.auth.setUser(u);
+  }
+
+  saveProfile(): void {
+    if (this.busy()) return;
+    this.busy.set(true); this.errors.set({});
+    let body: unknown = { ...this.form };
+    if (this.avatarFile) {
+      const fd = new FormData();
+      for (const [k, v] of Object.entries(this.form)) fd.append(k, v);
+      fd.append('avatar', this.avatarFile);
+      body = fd;
+    }
+    this.api.patch<StaffUser>('auth/me/', body).subscribe({
+      next: (u) => {
+        this.busy.set(false);
+        if (u && typeof u === 'object') this.apply(u);
+        this.toasts.ok(this.i18n.t('پروفایل ذخیره شد.', 'Profile saved.'));
+      },
+      error: (e: ApiError) => { this.busy.set(false); this.errors.set(e.fields ?? {}); },
+    });
+  }
+
+  changePassword(): void {
+    if (this.busy()) return;
+    this.busy.set(true); this.errors.set({});
+    this.api.post('auth/me/password/', {
+      current_password: this.password.current, new_password: this.password.next,
+    }).subscribe({
+      next: () => {
+        this.busy.set(false);
+        this.password = { current: '', next: '' };
+        this.toasts.ok(this.i18n.t('رمز عبور تغییر کرد.', 'Password changed.'));
+      },
+      error: (e: ApiError) => { this.busy.set(false); this.errors.set(e.fields ?? {}); },
+    });
+  }
+
+  startSetup(): void {
+    if (this.busy()) return;
+    this.busy.set(true); this.errors.set({});
+    this.api.post<{ secret: string; otpauth_url: string }>('auth/me/2fa/setup/', {}).subscribe({
+      next: (r) => { this.busy.set(false); this.setup.set(r); this.code = ''; },
+      error: (e: ApiError) => { this.busy.set(false); this.errors.set(e.fields ?? {}); },
+    });
+  }
+
+  enable(): void {
+    if (this.busy()) return;
+    this.busy.set(true); this.errors.set({});
+    this.api.post('auth/me/2fa/enable/', { code: this.code.trim() }).subscribe({
+      next: () => {
+        this.busy.set(false); this.setup.set(null); this.code = ''; this.twoFactor.set(true);
+        this.auth.loadMe();
+        this.toasts.ok(this.i18n.t('تأیید دو مرحله‌ای فعال شد.', 'Two-factor authentication enabled.'));
+      },
+      error: (e: ApiError) => { this.busy.set(false); this.errors.set(e.fields ?? {}); },
+    });
+  }
+
+  disable(): void {
+    if (this.busy()) return;
+    this.busy.set(true); this.errors.set({});
+    this.api.post('auth/me/2fa/disable/', { code: this.code.trim() }).subscribe({
+      next: () => {
+        this.busy.set(false); this.code = ''; this.twoFactor.set(false);
+        this.auth.loadMe();
+        this.toasts.ok(this.i18n.t('تأیید دو مرحله‌ای غیرفعال شد.', 'Two-factor authentication disabled.'));
+      },
+      error: (e: ApiError) => { this.busy.set(false); this.errors.set(e.fields ?? {}); },
+    });
+  }
+
+  copy(text: string): void {
+    void navigator.clipboard.writeText(text).then(
+      () => this.toasts.ok(this.i18n.t('کپی شد.', 'Copied.')),
+      () => this.toasts.err(this.i18n.t('کپی انجام نشد.', 'Copy failed.')),
+    );
+  }
+}
