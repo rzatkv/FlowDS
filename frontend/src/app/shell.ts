@@ -173,14 +173,6 @@ const MENU: (MenuItem | MenuGroup)[] = [
       </main>
     </div>
 
-    <div class="toasts" aria-live="polite">
-      @for (toast of toasts.items(); track toast.id) {
-        <div class="toast" [class.err]="toast.kind === 'err'" [class.ok]="toast.kind === 'ok'">
-          <app-icon [name]="toast.kind === 'err' ? 'x' : 'check'" [size]="17" />
-          <span>{{ toast.text }}</span>
-        </div>
-      }
-    </div>
   </div>`,
   styles: [`
     .layout{display:flex;min-height:100dvh}

@@ -70,6 +70,7 @@ declare global {
           </button>
         </div>
 
+        @if (loginError()) { <div class="login-error" role="alert">{{ loginError() }}</div> }
         @if (needs2fa()) {
           <form (ngSubmit)="submit2fa()">
             <p class="muted">{{ i18n.t('کد تأیید دو مرحله‌ای را وارد کنید.', 'Enter your two-factor code.') }}</p>
@@ -237,6 +238,7 @@ declare global {
     form{display:flex;flex-direction:column;gap:15px}
     .wide{width:100%;justify-content:center;padding:13px}
     .pass-wrap{position:relative}
+    .login-error{background:rgba(220,38,38,.12);border:1px solid var(--danger);color:var(--danger);border-radius:12px;padding:10px 14px;margin-bottom:14px;font-weight:800}
     .pass-wrap .input{padding-inline-end:50px}
     .pass-wrap button{position:absolute;inset-inline-end:5px;top:50%;transform:translateY(-50%)}
     .row-between{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
@@ -285,6 +287,7 @@ export class LoginPage implements OnInit {
   phone = ''; phoneCode = '';
   forgotId = ''; forgotChannel: 'email' | 'sms' = 'email'; forgotCode = ''; newPassword = '';
   fields: Record<string, string[]> = {};
+  loginError = signal('');
 
   get slides(): string[] {
     return [
@@ -370,14 +373,14 @@ export class LoginPage implements OnInit {
 
   submitPassword(): void {
     this.busy.set(true);
-    this.fields = {};
+    this.fields = {}; this.loginError.set('');
     const body: Record<string, unknown> = { username: this.username, password: this.password };
     if (this.settings()?.custom_captcha_enabled) body['captcha'] = { id: this.captchaId, code: this.captcha };
     const g = (window as unknown as { grecaptcha?: { getResponse: () => string } }).grecaptcha;
     if (this.settings()?.google_captcha_enabled && g) body['captcha'] = g.getResponse();
     this.api.post<LoginResult>('auth/login/', body).subscribe({
       next: (r) => this.handleResult(r),
-      error: (e: ApiError) => { this.busy.set(false); this.fields = e.fields; if (this.settings()?.custom_captcha_enabled) this.loadCaptcha(); },
+      error: (e: ApiError) => { this.busy.set(false); this.fields = e.fields; this.loginError.set(e.detail); if (this.settings()?.custom_captcha_enabled) this.loadCaptcha(); },
     });
   }
 
