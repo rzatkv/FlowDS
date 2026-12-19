@@ -180,22 +180,22 @@ const MENU: (MenuItem | MenuGroup)[] = [
   </div>`,
   styles: [`
     .layout{display:flex;min-height:100dvh}
-    .sidebar{position:sticky;top:0;height:100dvh;width:var(--sidebar-w);flex:none;display:flex;flex-direction:column;
-      padding:18px 14px;z-index:60;transition:width .3s cubic-bezier(.22,1,.36,1);border-inline-end:1px solid var(--border)}
+    .sidebar{background:var(--glass-menu);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);box-shadow:none;position:sticky;top:0;height:100dvh;width:var(--sidebar-w);flex:none;display:flex;flex-direction:column;
+      padding:16px 12px;z-index:60;transition:width .3s cubic-bezier(.22,1,.36,1);border-inline-end:1px solid var(--border)}
     .collapsed .sidebar{width:var(--sidebar-collapsed)}
-    .brand{display:flex;align-items:center;gap:12px;padding:4px 8px 18px}
+    .brand{display:flex;align-items:center;gap:10px;padding:8px 10px 16px}
     .brand-mark{width:46px;height:46px;border-radius:15px;background:var(--accent-gradient);display:grid;place-items:center;flex:none;
       box-shadow:0 10px 24px rgba(109,93,246,.35)}
     .brand-mark svg{width:32px;height:32px}
-    .brand-name{font-size:23px;font-weight:900;white-space:nowrap}
+    .brand-name{font-size:19px;font-weight:700;white-space:nowrap}
     .menu{flex:1;overflow-y:auto;overflow-x:hidden;display:flex;flex-direction:column;gap:3px;padding-inline-end:2px}
-    .menu-item{display:flex;align-items:center;gap:12px;width:100%;padding:11px 13px;border:none;background:transparent;
-      border-radius:14px;font-weight:700;font-size:14.5px;color:var(--text);text-align:start;white-space:nowrap;
+    .menu-item{display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;margin:2px 0;border:none;background:transparent;
+      border-radius:16px;font-weight:400;font-size:15px;color:var(--text);text-align:start;white-space:nowrap;
       transition:background .15s,transform .15s}
-    .menu-item:hover{background:var(--accent-soft);transform:translateX(2px)}
-    :host-context([dir="rtl"]) .menu-item:hover{transform:translateX(-2px)}
-    .menu-item.active{background:var(--accent-gradient);color:#fff;box-shadow:0 8px 20px rgba(109,93,246,.35)}
-    .menu-item.sub{padding-inline-start:30px;font-size:13.5px}
+    .menu-item:hover{background:var(--surface-2);transform:translateX(3px)}
+    :host-context([dir="rtl"]) .menu-item:hover{transform:translateX(-3px)}
+    .menu-item.active{background:var(--accent-gradient);color:#fff;font-weight:600;box-shadow:0 6px 16px rgba(109,93,246,.35)}
+    .menu-item.sub{padding:9px 12px;padding-inline-start:34px;font-size:14px}
     .group-head .chev{margin-inline-start:auto;transition:transform .25s;display:grid;place-items:center}
     :host-context([dir="rtl"]) .chev{transform:scaleX(-1)}
     :host-context([dir="rtl"]) .chev.open{transform:scaleX(-1) rotate(90deg)}
@@ -207,13 +207,13 @@ const MENU: (MenuItem | MenuGroup)[] = [
     .collapsed .brand-name{display:none}
     .collapse-btn{margin-top:10px;border-top:1px solid var(--border);border-radius:0 0 14px 14px}
     .main{flex:1;min-width:0;display:flex;flex-direction:column}
-    .topbar{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:8px;padding:10px 18px;
+    .topbar{background:var(--glass-menu);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);box-shadow:none;position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:12px;padding:12px 20px;
       border-bottom:1px solid var(--border)}
     .top-title{font-weight:900;font-size:18px;display:none}
     .spacer{flex:1}
     .burger{display:none}
     .pop-wrap{position:relative}
-    .popover{position:absolute;top:calc(100% + 10px);inset-inline-end:0;width:300px;z-index:80;animation:page-in .25s ease both}
+    .popover{position:absolute;top:calc(100% + 10px);inset-inline-end:0;width:300px;z-index:80;background:var(--glass-menu);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);animation:page-in .25s ease both}
     .popover.small{width:220px;padding:10px}
     .seg{display:flex;gap:4px;background:var(--surface-2);padding:4px;border-radius:13px;margin-bottom:14px}
     .seg button{flex:1;border:none;background:transparent;padding:8px 6px;border-radius:10px;font-weight:800;font-size:12.5px;
@@ -228,16 +228,12 @@ const MENU: (MenuItem | MenuGroup)[] = [
     .pop-item:hover,.pop-item.active{background:var(--accent-soft)}
     .pop-item.danger{color:var(--danger)}
     .user-btn{gap:9px}
-    .avatar{width:36px;height:36px;border-radius:12px;background:var(--accent-gradient);color:#fff;display:grid;place-items:center}
-    .username{font-weight:800;font-size:14px;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .avatar{width:36px;height:36px;border-radius:50%;background:var(--accent-gradient);color:#fff;display:grid;place-items:center}
+    .username{font-weight:700;font-size:14px;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .content{flex:1;min-width:0}
     .scrim{display:none}
-    .toasts{position:fixed;bottom:18px;inset-inline-start:18px;z-index:120;display:flex;flex-direction:column;gap:10px;max-width:min(420px,calc(100vw - 36px))}
-    .toast{display:flex;gap:10px;align-items:flex-start;background:var(--surface);border:1px solid var(--border);
-      border-inline-start:5px solid var(--accent);border-radius:15px;padding:13px 16px;box-shadow:var(--shadow);
-      font-weight:700;font-size:14px;animation:page-in .3s ease both}
-    .toast.ok{border-inline-start-color:var(--success)}
-    .toast.err{border-inline-start-color:var(--danger)}
+    @media (max-width:1024px){ .sidebar{position:fixed} }
+    .topbar .icon-btn{width:38px;height:38px;min-height:38px;border-radius:999px;background:var(--surface);border:1px solid var(--border)}
     @media (max-width:900px){
       .sidebar{position:fixed;inset-inline-start:0;top:0;transform:translateX(-110%);transition:transform .3s cubic-bezier(.22,1,.36,1)}
       :host-context([dir="rtl"]) .sidebar{transform:translateX(110%)}

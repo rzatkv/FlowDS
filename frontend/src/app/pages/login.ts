@@ -234,7 +234,8 @@ declare global {
     .pass-wrap{position:relative}
     .login-error{background:rgba(220,38,38,.12);border:1px solid var(--danger);color:var(--danger);border-radius:12px;padding:10px 14px;margin-bottom:14px;font-weight:800}
     .pass-wrap .input{padding-inline-end:50px}
-    .pass-wrap button{position:absolute;inset-inline-end:5px;top:50%;transform:translateY(-50%)}
+    .pass-wrap button{position:absolute;inset-inline-end:5px;top:50%;transform:translateY(-50%);background:transparent;border:none;box-shadow:none}
+    .pass-wrap button:hover{background:var(--accent-soft);box-shadow:none;transform:translateY(-50%)}
     .row-between{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
     .link-btn{border:none;background:none;color:var(--accent);font-weight:800;font-size:13.5px;padding:4px}
     .link-btn.center{align-self:center}
@@ -268,21 +269,18 @@ declare global {
         radial-gradient(700px 520px at -8% 108%,color-mix(in srgb,var(--accent-2) 40%,transparent),transparent 60%),
         linear-gradient(150deg,#141830,#1d2142 55%,#141830);
     }
-    .login-card{position:relative;border-radius:30px;padding:34px 30px;
+    .login-card{position:relative;border-radius:24px;padding:30px;flex-basis:400px;
       background:color-mix(in srgb,var(--glass) 88%,transparent);
-      box-shadow:0 34px 90px rgba(24,16,80,.32),inset 0 1px 0 rgba(255,255,255,.65)}
+      box-shadow:var(--shadow-lg)}
     :host-context(html[data-mode="dark"]) .login-card{
       box-shadow:0 34px 90px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.14)}
-    .login-card::before{content:"";position:absolute;top:0;inset-inline:34px;height:4px;border-radius:0 0 6px 6px;
-      background:var(--accent-gradient);box-shadow:0 4px 16px color-mix(in srgb,var(--accent) 55%,transparent)}
-    .login-card h2{background:linear-gradient(120deg,var(--text) 30%,var(--accent));
-      -webkit-background-clip:text;background-clip:text;color:transparent}
+.login-card h2{font-size:24px;font-weight:700;color:var(--text)}
     .login-card .input{padding:13px 16px;font-size:15px}
     .login-card .wide{padding:14px;font-size:15.5px;border-radius:16px}
-    .hero-logo{position:relative;width:104px;height:104px;padding:10px;border-radius:30px;
-      background:rgba(255,255,255,.22);border:1px solid rgba(255,255,255,.5);
+    .hero-logo{position:relative;width:84px;height:84px;padding:0;border-radius:22px;
+      background:transparent;border:none;
       backdrop-filter:blur(14px) saturate(1.4);-webkit-backdrop-filter:blur(14px) saturate(1.4);
-      box-shadow:0 24px 54px rgba(24,16,80,.35),inset 0 1px 0 rgba(255,255,255,.6)}
+      box-shadow:0 12px 32px rgba(0,0,0,.25)}
     .hero-logo img{width:100%;height:100%;object-fit:contain}
     .login-hero h1{text-shadow:0 4px 30px rgba(24,16,80,.4)}
     .hero-slide{text-shadow:0 2px 20px rgba(24,16,80,.38)}
@@ -297,6 +295,9 @@ declare global {
     .link-btn:hover{text-decoration:underline;text-underline-offset:4px}
     .social .btn{border-radius:16px;padding:13px}
     @media (max-width:760px){
+      .login-container{padding:16px 14px 28px;justify-content:flex-start}
+      .login-top{position:relative;top:auto;inset-inline:auto;width:100%;justify-content:center;margin-bottom:22px}
+      .login-top .seg{justify-content:center}
       .login-card{padding:26px 20px;border-radius:26px}
       .hero-logo{width:84px;height:84px;border-radius:24px}
     }

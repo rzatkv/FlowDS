@@ -15,8 +15,8 @@ import { Icon } from './shared/icon';
       }
     </div>`,
   styles: [`
-    .toasts{position:fixed;bottom:18px;inset-inline-start:18px;z-index:200;display:flex;flex-direction:column;gap:10px;max-width:min(420px,calc(100vw - 36px))}
-    .toast{display:flex;gap:10px;align-items:flex-start;background:var(--surface);border:1px solid var(--border);border-inline-start:4px solid var(--accent);border-radius:14px;padding:12px 14px;box-shadow:0 12px 32px rgba(0,0,0,.18);font-weight:700}
+    .toasts{position:fixed;top:18px;left:50%;transform:translateX(-50%);z-index:200;display:flex;flex-direction:column;gap:10px;width:min(560px,calc(100vw - 36px))}
+    .toast{display:flex;gap:10px;align-items:flex-start;background:var(--glass-menu);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid var(--glass-border);border-inline-start:4px solid var(--accent);border-radius:16px;padding:12px 14px;box-shadow:var(--shadow-lg);font-weight:600}
     .toast.ok{border-inline-start-color:var(--success)}
     .toast.err{border-inline-start-color:var(--danger)}
   `],

@@ -166,7 +166,14 @@ const DEFAULT_LAYOUT: WidgetLayout[] = WIDGET_DEFS.map((d, i) => ({
     .summary-deco{position:absolute;inset-inline-end:-4px;top:50%;transform:translateY(-50%);opacity:.14;pointer-events:none}
     @media (max-width:1100px){ .dashboard-summary{grid-template-columns:repeat(2,minmax(0,1fr))} }
     @media (max-width:900px){ .widget{grid-column:span 12 !important} }
-    @media (max-width:560px){ .dashboard-summary{grid-template-columns:minmax(0,1fr)} }
+    @media (max-width:640px){
+      .dashboard-summary{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+      .summary-box{padding:12px;gap:10px;border-radius:18px}
+      .summary-icon{width:36px;height:36px;border-radius:12px}
+      .summary-text p{font-size:20px}
+      .widget-head{flex-wrap:wrap}
+      .widget-head h3{flex:1 1 120px;font-weight:700}
+    }
   `],
 })
 export class DashboardPage implements OnInit {

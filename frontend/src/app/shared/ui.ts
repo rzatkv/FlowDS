@@ -25,19 +25,26 @@ import { Icon } from './icon';
       </div>
     }`,
   styles: [`
-    .backdrop{position:fixed;inset:0;background:rgba(12,14,28,.48);backdrop-filter:blur(6px);z-index:90;
+    .backdrop{position:fixed;inset:0;background:rgba(11,27,77,.45);z-index:90;
       display:grid;place-items:center;padding:16px;animation:fade .2s ease both}
     @keyframes fade{from{opacity:0}to{opacity:1}}
-    .dialog{width:min(560px,100%);max-height:min(92dvh,920px);display:flex;flex-direction:column;border-radius:24px;
-      background:var(--surface);animation:rise .35s cubic-bezier(.22,1,.36,1) both}
-    .dialog.wide{width:min(980px,100%)}
-    @keyframes rise{from{opacity:0;transform:translateY(22px) scale(.97)}to{opacity:1;transform:none}}
-    .dialog-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 22px 6px}
-    .dialog-head h2{margin:0;font-size:19px;font-weight:900}
-    .dialog-body{padding:14px 22px 22px;overflow-y:auto;min-width:0}
+    .dialog{width:min(600px,100%);max-height:90dvh;display:flex;flex-direction:column;border-radius:24px;
+      background:var(--glass-menu);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);animation:rise .25s ease both}
+    @media(min-width:768px){.dialog{width:min(680px,100%)}}
+    @media(min-width:1024px){.dialog{width:min(720px,100%)}.dialog.wide{width:min(1000px,100%)}}
+    @media(min-width:1440px){.dialog{width:min(860px,100%)}.dialog.wide{width:min(1100px,100%)}}
+    .dialog.wide{width:min(900px,100%)}
+    @keyframes rise{from{opacity:0;transform:translateY(8px) scale(.96)}to{opacity:1;transform:none}}
+    .dialog-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:20px 24px 6px}
+    .dialog-head .icon-btn{width:36px;height:36px;min-height:36px;border-radius:50%;background:var(--surface-2)}
+    .dialog-head h2{margin:0;font-size:19px;font-weight:700}
+    .dialog-body{padding:14px 24px 24px;overflow-y:auto;min-width:0}
   `],
 })
 export class Modal {
+  private onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && this.open) this.close.emit(); };
+  ngOnInit(): void { document.addEventListener('keydown', this.onKey); }
+  ngOnDestroy(): void { document.removeEventListener('keydown', this.onKey); }
   @Input() open = false;
   @Input() title = '';
   @Input() wide = false;
