@@ -311,9 +311,10 @@ tick
 step "Preparing configuration"
 # ---------------------------------------------------------------------- env
 gen_secret() { openssl rand -hex 32; }
+gen_password() { printf 'Aa1!%s' "$(openssl rand -hex 20)"; }
 if [ ! -f "${ENV_FILE}" ]; then
     log "Creating config file and server secrets (kept only on this server)"
-    DB_PASS="$(gen_secret)"
+    DB_PASS="$(gen_password)"
     REDIS_PASS="$(gen_secret)"
     SECRET_KEY="$(gen_secret)$(gen_secret)"
     ALLOWED="localhost,127.0.0.1"
@@ -350,6 +351,16 @@ set -a; . "${ENV_FILE}"; set +a
 : "${FLOWDS_DB_PASSWORD:?database password missing in ${ENV_FILE}}"
 REDIS_PASS="$(printf '%s' "${FLOWDS_REDIS_URL}" | sed -n 's|redis://:\([^@]*\)@.*|\1|p')"
 
+# MySQL password policy needs upper/lower/digit/special; rotate a weak
+# database password left by an earlier installer run.
+case "${FLOWDS_DB_PASSWORD}" in
+    *[!a-z0-9]*[A-Z]*|*[A-Z]*[!a-z0-9]*) : ;;
+    *)
+        FLOWDS_DB_PASSWORD="$(gen_password)"
+        sed -i "s|^FLOWDS_DB_PASSWORD=.*|FLOWDS_DB_PASSWORD=${FLOWDS_DB_PASSWORD}|" "${ENV_FILE}"
+        export FLOWDS_DB_PASSWORD
+        ;;
+esac
 tick
 step "Setting up MySQL database"
 # ------------------------------------------------------------- MySQL setup
@@ -370,7 +381,7 @@ fi
 if ! "${MYSQL_ROOT[@]}" -e "SELECT 1" >/dev/null 2>&1; then
     TEMP_PASS="$(grep -h "temporary password" /var/log/mysqld.log 2>/dev/null | tail -n1 | awk '{print $NF}')"
     [ -n "${TEMP_PASS}" ] || die "MySQL root login failed and no temporary password was found in /var/log/mysqld.log."
-    ROOT_PASS="$(gen_secret)"
+    ROOT_PASS="$(gen_password)"
     mysql --protocol=socket -u root --connect-expired-password -p"${TEMP_PASS}" \
         -e "ALTER USER 'root'@'localhost' IDENTIFIED BY '${ROOT_PASS}';" \
         || die "Changing the temporary MySQL root password failed."
