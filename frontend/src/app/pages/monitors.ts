@@ -1,6 +1,7 @@
 import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Api, ApiError, Paged, Toasts } from '../core/api';
+import { autoRefresh } from '../core/auto-refresh';
 import { I18n } from '../core/i18n';
 import { isEnglishName } from '../core/shell-validation';
 import { Icon } from '../shared/icon';
@@ -600,16 +601,19 @@ export class StatsPage {
   monitorCharts = signal<MonitorChart[]>([]);
   monitorsLoading = signal(false);
 
-  constructor() { this.reloadAll(); }
+  constructor() {
+    this.reloadAll();
+    autoRefresh(() => this.reloadAll(true), 30);
+  }
 
-  reloadAll(): void {
-    this.loadCards();
+  reloadAll(silent = false): void {
+    this.loadCards(silent);
     this.loadChart('total');
     this.loadChart('daily');
-    this.loadMonitors();
+    this.loadMonitors(silent);
   }
-  loadCards(): void {
-    this.cardsLoading.set(true);
+  loadCards(silent = false): void {
+    if (!silent) this.cardsLoading.set(true);
     this.api.get<StatsCards>('stats/cards/').subscribe({
       next: (res) => { this.cards.set(res); this.cardsLoading.set(false); },
       error: () => { this.cards.set(null); this.cardsLoading.set(false); },
@@ -622,7 +626,7 @@ export class StatsPage {
     const sig = this.chartSignal(kind);
     this.api.get<ChartData>('stats/charts/', { kind, range: sig().range }).subscribe({
       next: (res) => sig.update((s) => ({ ...s, data: { labels: res.labels ?? [], series: res.series ?? [] } })),
-      error: () => sig.update((s) => ({ ...s, data: EMPTY_CHART })),
+      error: () => undefined,
     });
   }
   onTotalRange(range: string): void {
@@ -638,8 +642,8 @@ export class StatsPage {
     this.dailyChart.update((s) => ({ ...s, kind })); this.loadChart('daily');
   }
 
-  loadMonitors(): void {
-    this.monitorsLoading.set(true);
+  loadMonitors(silent = false): void {
+    if (!silent) this.monitorsLoading.set(true);
     this.api.get<Paged<Monitor>>('monitors/', { page: 1, page_size: 100, ordering: 'device_name' }).subscribe({
       next: (res) => {
         this.monitorsLoading.set(false);
@@ -660,7 +664,7 @@ export class StatsPage {
     if (!mc) return;
     this.api.get<ChartData>('stats/charts/', { kind: 'monitor', monitor: mc.monitor.id, range: mc.range }).subscribe({
       next: (res) => this.patchMonitorChart(idx, { data: { labels: res.labels ?? [], series: res.series ?? [] } }),
-      error: () => this.patchMonitorChart(idx, { data: EMPTY_CHART }),
+      error: () => undefined,
     });
   }
   private patchMonitorChart(idx: number, patch: Partial<MonitorChart>): void {

@@ -6,7 +6,8 @@
     "ng": "ng",
     "start": "ng serve",
     "build": "ng build",
-    "test:logic": "node --experimental-strip-types tests/logic.test.mts"
+    "test:logic": "node --experimental-strip-types tests/logic.test.mts",
+    "prebuild": "node -e \"const fs=require('fs');for(const s of [192,512]){const b='public/icons/icon-'+s+'.png.b64';if(fs.existsSync(b))fs.writeFileSync('public/icons/icon-'+s+'.png',Buffer.from(fs.readFileSync(b,'utf8'),'base64'))}\""
   },
   "dependencies": {
     "@angular/common": "22.3.4",

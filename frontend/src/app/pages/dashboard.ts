@@ -1,6 +1,7 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Api } from '../core/api';
+import { autoRefresh } from '../core/auto-refresh';
 import { I18n } from '../core/i18n';
 import { Icon } from '../shared/icon';
 import { Chart, ChartKind } from '../shared/ui';
@@ -205,14 +206,20 @@ export class DashboardPage implements OnInit {
     this.collapsed.set(next);
   }
 
+  constructor() {
+    autoRefresh(() => this.load(true), 30);
+  }
+
   ngOnInit(): void { this.load(); }
 
-  load(): void {
-    this.loading.set(true);
-    this.failed.set(false);
+  load(silent = false): void {
+    if (!silent) {
+      this.loading.set(true);
+      this.failed.set(false);
+    }
     this.api.get<DashboardData>('dashboard/', {}, false).subscribe({
-      next: (d) => { this.data.set(d); this.loading.set(false); },
-      error: () => { this.loading.set(false); this.failed.set(true); },
+      next: (d) => { this.data.set(d); this.loading.set(false); this.failed.set(false); },
+      error: () => { this.loading.set(false); if (!silent) this.failed.set(true); },
     });
     this.api.get<{ widgets: WidgetLayout[] }>('dashboard/layout/', {}, false).subscribe({
       next: (r) => { if (r.widgets?.length) this.layout.set(this.mergeLayout(r.widgets)); },
