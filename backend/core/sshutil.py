@@ -8,6 +8,42 @@ from .crypto import decrypt
 
 ERROR_PATTERNS = ("% Invalid", "% Incomplete", "% Ambiguous", "%Error", "Error:", "% Bad")
 
+# Device-side config failures are not always "% ...": NX-OS answers e.g.
+# "Cannot apply output qos policy to sub-interface po2.2026" with no % and
+# no "Error:" — that slipped past ERROR_PATTERNS, so execution continued
+# and the config was saved. Match the failure wording itself.
+_ERROR_RE = re.compile(
+    r"\b(cannot|can'?t|unable to|failed|failure|error|invalid|incomplete|"
+    r"ambiguous|rejected|not supported|unsupported|denied|does not exist|"
+    r"no such|overlaps?|conflicts?|not compatible|command failed)\b",
+    re.I)
+# Syslog lines "%FACILITY-SEVERITY-MNEMONIC:": severities 0-4 are errors,
+# 5-7 are informational (e.g. %SYS-5-CONFIG_I after a config session).
+_SYSLOG_RE = re.compile(r"^%[A-Z0-9_]+-([0-7])-[A-Z0-9_]+:")
+
+
+def detect_error(output, command=""):
+    """Return the device error line in ``output``, or "" if none.
+
+    The echoed command line is ignored first, so a description that merely
+    contains a word like "error" never stops a shell."""
+    for raw in _clean(output).splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if command and command.strip() and command.strip() in line:
+            continue
+        if _PROMPT.match(line):
+            continue
+        m = _SYSLOG_RE.match(line)
+        if m:
+            if int(m.group(1)) <= 4:
+                return line
+            continue
+        if line.startswith("%") or _ERROR_RE.search(line):
+            return line
+    return ""
+
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
@@ -178,10 +214,12 @@ def test_and_show_version(device):
         client.close()
 
 
-def _send(channel, log_parts, command, wait=1.2):
+def _send(channel, log_parts, command, wait=1.2, until_prompt=False):
     log_parts.append(f"{command}\n")
     channel.send(command + "\n")
-    output = _read(channel, wait)
+    # Config commands: wait for the prompt so a slow error line is read
+    # before the next command is sent, never after it.
+    output = _read_until_prompt(channel, timeout=15) if until_prompt else _read(channel, wait)
     log_parts.append(output)
     return output
 
@@ -201,7 +239,7 @@ def _save_config(channel, log_parts):
                 output = _read(channel, 2.0)
                 log_parts.append(output)
                 continue
-            if any(pat in output for pat in ERROR_PATTERNS):
+            if detect_error(output, command):
                 break
             if "[OK]" in output or output.rstrip().endswith("#"):
                 return True, ""
@@ -209,7 +247,7 @@ def _save_config(channel, log_parts):
             log_parts.append(output)
             if not output:
                 break
-        if not any(pat in output for pat in ERROR_PATTERNS) and "[OK]" in "".join(log_parts):
+        if not detect_error(output, command) and "[OK]" in "".join(log_parts):
             return True, ""
     error = "could not save configuration (copy running-config startup-config / wr failed)"
     log_parts.append(error + "\n")
@@ -246,20 +284,24 @@ def run_commands(device, commands, config_mode=False):
                     error = "enable password required: use a privilege 15 account"
                     log_parts.append(error + "\n")
                     return False, "".join(log_parts), error
-            output = _send(channel, log_parts, "configure terminal")
-            if any(p in output for p in ERROR_PATTERNS) or "(config" not in output:
+            output = _send(channel, log_parts, "configure terminal", until_prompt=True)
+            if detect_error(output, "configure terminal") or "(config" not in output:
                 error = output.strip() or "could not enter configure terminal"
                 channel.send("exit\n")
                 log_parts.append(_read(channel, 0.5))
                 return False, "".join(log_parts), error
         for command in commands:
-            output = _send(channel, log_parts, command)
-            if any(p in output for p in ERROR_PATTERNS):
+            output = _send(channel, log_parts, command, until_prompt=config_mode)
+            # Stop on the first device error: no later command runs and
+            # the config is NOT saved (no copy/wr on this path).
+            error_line = detect_error(output, command) if config_mode else (
+                output.strip() if any(p in output for p in ERROR_PATTERNS) else "")
+            if error_line:
                 if config_mode:
                     _send(channel, log_parts, "end", wait=0.5)
                 channel.send("exit\n")
                 log_parts.append(_read(channel, 0.5))
-                return False, "".join(log_parts), output.strip()
+                return False, "".join(log_parts), error_line
         if config_mode:
             if not (commands and commands[-1].strip().lower() == "end"):
                 _send(channel, log_parts, "end", wait=0.5)

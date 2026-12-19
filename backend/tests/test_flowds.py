@@ -267,6 +267,70 @@ class FlowDSTests(TestCase):
                                 "description srv-1", "end",
                                 "copy running-config startup-config", "", "exit"])
 
+    def test_shell_stops_on_cannot_error_and_never_saves(self):
+        # NX-OS QoS failure has no "%" and no "Error:": execution must stop
+        # there, later commands must not run, and copy/wr must never run.
+        sent, state = [], {"pending": "Router1#", "mode": "exec"}
+
+        class Channel:
+            def send(self, data):
+                cmd = data.strip()
+                sent.append(cmd)
+                if cmd == "configure terminal":
+                    state["mode"] = "config"
+                    state["pending"] = "Router1(config)#"
+                elif cmd.startswith("interface "):
+                    state["mode"] = "config-if"
+                    state["pending"] = "Router1(config-if)#"
+                elif cmd.startswith("service-policy"):
+                    state["pending"] = ("Cannot apply output qos policy to "
+                                        "sub-interface po2.2026\r\nRouter1(config-if)#")
+                elif cmd == "end":
+                    state["mode"] = "exec"
+                    state["pending"] = "Router1#"
+                elif cmd == "exit":
+                    state["pending"] = ""
+                else:
+                    state["pending"] = f"Router1({state['mode']})#"
+
+            def recv_ready(self):
+                return bool(state["pending"])
+
+            def recv(self, _size):
+                data, state["pending"] = state["pending"], ""
+                return data.encode()
+
+        class Client:
+            def invoke_shell(self):
+                return Channel()
+
+            def close(self):
+                pass
+
+        with patch("core.sshutil._connect", return_value=Client()), \
+                patch("core.sshutil.time.sleep"):
+            ok, log, error = sshutil.run_commands(
+                self.device,
+                ["interface Port-channel2.2026", "service-policy output 60m",
+                 "description must-not-run", "no shutdown"],
+                config_mode=True)
+        self.assertFalse(ok)
+        self.assertIn("Cannot apply output qos policy", error)
+        self.assertNotIn("description must-not-run", sent)
+        self.assertNotIn("no shutdown", sent)
+        self.assertNotIn("copy running-config startup-config", sent)
+        self.assertNotIn("wr", sent)
+
+    def test_detect_error_ignores_echo_and_info_syslog(self):
+        self.assertEqual(sshutil.detect_error(
+            "Router1(config-if)# description error-cannot-link\r\nRouter1(config-if)#",
+            "description error-cannot-link"), "")
+        self.assertEqual(sshutil.detect_error(
+            "%SYS-5-CONFIG_I: Configured from console\r\nRouter1#"), "")
+        self.assertIn("Cannot", sshutil.detect_error(
+            "Cannot apply output qos policy to sub-interface po2.2026\r\nRouter1(config-if)#",
+            "service-policy output 60m"))
+
     def test_save_config_wr_fallback(self):
         sent, pending = [], {"data": ""}
 
