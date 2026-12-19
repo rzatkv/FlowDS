@@ -356,7 +356,7 @@ type OperationKey = keyof Operations;
       <label>{{ i18n.t('متن شل', 'Shell body') }}</label>
       <textarea class="input mono" dir="ltr" rows="12" [(ngModel)]="shellForm.body" spellcheck="false"
                 [class.invalid]="shellValidation().errors.length > 0 || !!sfe('body')"
-                [placeholder]="'interface %interface_mode%\n description %description%'"></textarea>
+                [placeholder]="'interface %interface_name%\n description %description%'"></textarea>
       @if (sfe('body')) { <span class="field-error">{{ sfe('body') }}</span> }
     </div>
 

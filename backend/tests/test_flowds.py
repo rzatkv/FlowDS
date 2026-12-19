@@ -10,6 +10,7 @@ from rest_framework.test import APIClient
 from core.crypto import encrypt
 from core.models import (ApiKey, ApiRole, Customer, Device, DeviceOperations, Monitor, Service,
                          Shell, StaffProfile, StaffRole, TrafficPurchase)
+from core import sshutil
 from core.shellrules import render_shell, validate_shell
 from core.sshutil import parse_show_version
 
@@ -98,9 +99,16 @@ class FlowDSTests(TestCase):
 
     def test_render_secondary(self):
         service = self.make_service()
-        lines = render_shell("interface %interface_mode%\nip address %ipaddress%\ndescription %description%",
+        lines = render_shell("interface %interface_name%\nip address %ipaddress%\ndescription %description%",
                              service=service)
         self.assertEqual(lines[0], "interface Port-channel2.1351")
+        # AutoDS-style pair and no-underscore aliases resolve to the same full name.
+        self.assertEqual(render_shell("interface %interface_mode% %interface_name%\nexit",
+                                      service=service)[0], "interface Port-channel2.1351")
+        self.assertEqual(render_shell("interface %interfacename%\nexit",
+                                      service=service)[0], "interface Port-channel2.1351")
+        self.assertEqual(render_shell("interface %interfacemode% %interfacename%\nexit",
+                                      service=service)[0], "interface Port-channel2.1351")
         self.assertEqual(lines[1], "ip address 192.168.1.1/24")
         self.assertEqual(lines[2], "ip address 192.168.2.1/24 secondary")
         self.assertEqual(lines[3], "description srv-1")
@@ -110,6 +118,55 @@ class FlowDSTests(TestCase):
         self.assertEqual(parsed["hostname"], "Router1")
         self.assertEqual(parsed["model"], "CISCO7606")
         self.assertEqual(parsed["os_version"], "15.2(4)S7")
+
+    def test_shell_execution_enters_config_mode(self):
+        # Fake Cisco: interface commands are invalid outside config mode.
+        sent, state = [], {"mode": "exec", "pending": "Router1#"}
+
+        class Channel:
+            def send(self, data):
+                cmd = data.strip()
+                sent.append(cmd)
+                if cmd == "configure terminal" and state["mode"] == "exec":
+                    state["mode"] = "config"
+                    state["pending"] = "Enter configuration commands, one per line.\r\nRouter1(config)#"
+                elif cmd.startswith("interface ") and state["mode"] == "config":
+                    state["mode"] = "config-if"
+                    state["pending"] = "Router1(config-if)#"
+                elif cmd == "end":
+                    state["mode"] = "exec"
+                    state["pending"] = "Router1#"
+                elif cmd == "exit":
+                    state["pending"] = ""
+                elif state["mode"] in ("config", "config-if"):
+                    state["pending"] = f"Router1({state['mode']})#"
+                else:
+                    state["pending"] = "% Invalid input detected at '^' marker.\r\nRouter1#"
+
+            def recv_ready(self):
+                return bool(state["pending"])
+
+            def recv(self, _size):
+                data, state["pending"] = state["pending"], ""
+                return data.encode()
+
+        class Client:
+            def invoke_shell(self):
+                return Channel()
+
+            def close(self):
+                pass
+
+        with patch("core.sshutil._connect", return_value=Client()), \
+                patch("core.sshutil.time.sleep"):
+            ok, log, error = sshutil.run_commands(
+                self.device,
+                ["interface Port-channel2.1351", "description srv-1"],
+                config_mode=True)
+        self.assertTrue(ok, log)
+        self.assertEqual(error, "")
+        self.assertEqual(sent, ["configure terminal", "interface Port-channel2.1351",
+                                "description srv-1", "end", "exit"])
 
     @patch("core.views_main.sshutil.test_and_show_version")
     def test_device_create_parses(self, mock_test):

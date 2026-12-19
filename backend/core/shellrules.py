@@ -68,8 +68,12 @@ def render_shell(body, service=None, device=None):
         iface_full = service.full_interface
         vlanid = service.interface_name.split(".")[-1].split("/")[-1]
         values = {
-            "%interface_name%": service.interface_name,
-            "%interface_mode%": iface_full,
+            # %interface_name% alone = full interface name (Port-channel2.1351);
+            # "%interface_mode% %interface_name%" pair is collapsed first below.
+            "%interface_name%": iface_full,
+            "%interfacename%": iface_full,
+            "%interface_mode%": service.interface_type,
+            "%interfacemode%": service.interface_type,
             "%shape%": f"{service.bandwidth_mbps}m",
             "%description%": service.server_name,
             "%vlanid%": vlanid,
@@ -83,6 +87,10 @@ def render_shell(body, service=None, device=None):
         line = raw.strip()
         if not line:
             continue
+        if service is not None:
+            for pair in ("%interface_mode% %interface_name%", "%interfacemode% %interfacename%",
+                         "%interface_mode% %interfacename%", "%interfacemode% %interface_name%"):
+                line = line.replace(pair, service.full_interface)
         if "%ipaddress%" in line:
             if not ips:
                 out.append(line.replace("%ipaddress%", "").strip())
