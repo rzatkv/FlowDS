@@ -15,7 +15,7 @@ def parse_show_version(output):
     version = ""
     # IOS / IOS XE
     m = re.search(r"^(\S+)\s+uptime is", output, re.M)
-    if m:
+    if m and m.group(1).lower() not in ("kernel", "system"):
         hostname = m.group(1)
     m = re.search(r"[Hh]ostname[:\s]+(\S+)", output)
     if m and not hostname:
