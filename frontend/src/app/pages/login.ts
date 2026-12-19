@@ -6,6 +6,7 @@ import { Auth, StaffUser } from '../core/auth';
 import { I18n, Lang, SUPPORTED_LANGS } from '../core/i18n';
 import { Theme, ThemeMode } from '../core/theme';
 import { Icon } from '../shared/icon';
+import { Login3d } from '../shared/login-3d';
 import { Modal } from '../shared/ui';
 
 interface LoginResult { access?: string; refresh?: string; user?: StaffUser; requires_2fa?: boolean; challenge?: string }
@@ -27,10 +28,11 @@ declare global {
 @Component({
   selector: 'app-login',
   standalone: true,
-  imports: [FormsModule, Icon, Modal],
+  imports: [FormsModule, Icon, Modal, Login3d],
   template: `
   <main class="login-container">
     <div class="login-orbs" aria-hidden="true">
+      <app-login-3d />
       <span class="login-orb login-orb-1"></span><span class="login-orb login-orb-2"></span><span class="login-orb login-orb-3"></span>
     </div>
     <div class="login-top">

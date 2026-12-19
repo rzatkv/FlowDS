@@ -1,4 +1,5 @@
 import { Injectable, signal } from '@angular/core';
+import { PANEL_TIME_ZONE, panelWallTimeToUtcMs } from './jalali';
 import { ZH } from './translations/zh';
 import { JA } from './translations/ja';
 import { KO } from './translations/ko';
@@ -196,14 +197,31 @@ export class I18n {
     return this.bytes(value * 1024 ** 3);
   }
 
-  /** fa: Jalali/Shamsi with Latin digits; others: localized Gregorian. */
+  /** fa: Jalali/Shamsi with Latin digits; others: localized Gregorian.
+   *  Times always render in Asia/Tehran (the server/panel zone), never
+   *  the browser's zone — a browser elsewhere used to shift every
+   *  timestamp in the panel. Date-only values are calendar dates and
+   *  render as themselves in every zone. */
   date(iso: string | null | undefined, withTime = true): string {
     if (!iso) return '—';
-    const d = new Date(iso.length === 10 ? `${iso}T00:00:00` : iso);
+    if (iso.length === 10) {
+      const [y, m, d] = iso.split('-').map(Number);
+      const date = new Date(Date.UTC(y, m - 1, d, 12));
+      if (Number.isNaN(date.getTime())) return iso;
+      return new Intl.DateTimeFormat(LOCALES[this.lang()], {
+        year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'UTC',
+      }).format(date);
+    }
+    // A naive timestamp (no offset) is Tehran wall time, not browser time.
+    const naive = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(iso)
+      && !/(Z|[+-]\d{2}:?\d{2})$/i.test(iso.trim());
+    const d = naive ? new Date(panelWallTimeToUtcMs(iso)) : new Date(iso);
     if (Number.isNaN(d.getTime())) return iso;
     return new Intl.DateTimeFormat(LOCALES[this.lang()], withTime
-      ? { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }
-      : { year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+      ? { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit',
+          minute: '2-digit', hourCycle: 'h23', timeZone: PANEL_TIME_ZONE }
+      : { year: 'numeric', month: '2-digit', day: '2-digit',
+          timeZone: PANEL_TIME_ZONE }).format(d);
   }
 }
 

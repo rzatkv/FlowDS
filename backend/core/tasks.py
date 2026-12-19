@@ -10,7 +10,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from . import nfsen
-from .common import enforce_traffic_limit, log, restore_service, run_shell_execution
+from .common import _shell_ok, enforce_traffic_limit, log, restore_service, run_shell_execution
 from .models import AlertFiring, Monitor, Service, SystemSettings, TrafficAlert, TrafficSample
 from .sms import render_template, send_sms
 
@@ -79,19 +79,29 @@ def collect_monitor(monitor, claimed_at=None):
         cache.delete(lock_key)
 
 
-@shared_task
+# Per-task time limits (soft = exception inside the task, hard = worker
+# child killed and respawned). No task may pin its worker thread
+# forever on a hung SSH/SMTP/NfSen call:
+#   dispatch tick: a cheap query; 10s is already generous, and ticks
+#     queued behind a hung one expire (expires=2) instead of bursting.
+#   collection: NfSen batch HTTP timeout is 300s, plus a limit shell
+#     (SSH) per service that hit 100%; 900s matches the collect lock.
+#   alerts / monthly reset: an SSH shell + SMTP (15s) + SMS (15s) per
+#     firing service, so allow a long round — on their own queue it
+#     can no longer delay dispatch or collection either way.
+@shared_task(soft_time_limit=840, time_limit=900)
 def collect_monitor_task(monitor_id, claimed_at=None):
     monitor = Monitor.objects.get(pk=monitor_id)
     anchor = parse_datetime(claimed_at) if isinstance(claimed_at, str) else claimed_at
     return collect_monitor(monitor, claimed_at=anchor)
 
 
-@shared_task
+@shared_task(soft_time_limit=10, time_limit=15)
 def collect_due_monitors():
     now = timezone.now()
     due = []
     for monitor in Monitor.objects.all():
-        interval = timedelta(minutes=monitor.collect_interval_minutes)
+        interval = timedelta(minutes=max(1, monitor.collect_interval_minutes or 1))
         if monitor.last_collected_at is None:
             anchor = now
         else:
@@ -110,13 +120,25 @@ def collect_due_monitors():
         claimed = Monitor.objects.filter(
             pk=monitor.pk, last_collected_at=monitor.last_collected_at,
         ).update(last_collected_at=anchor)
-        if claimed:
-            due.append(monitor.id)
+        if not claimed:
+            continue
+        try:
             collect_monitor_task.delay(monitor.id, anchor.isoformat())
+        except Exception as exc:
+            # Broker hiccup at dispatch: undo the claim so the next
+            # 1-second tick retries this monitor instead of silently
+            # losing a whole interval, and keep dispatching the rest.
+            Monitor.objects.filter(
+                pk=monitor.pk, last_collected_at=anchor,
+            ).update(last_collected_at=monitor.last_collected_at)
+            logger.warning("collect dispatch failed for monitor %s: %s",
+                           monitor.id, exc)
+            continue
+        due.append(monitor.id)
     return {"due": due}
 
 
-@shared_task
+@shared_task(soft_time_limit=1740, time_limit=1800)
 def monthly_reset():
     today = timezone.localdate()
     j = jdatetime.date.fromgregorian(date=today)
@@ -161,8 +183,19 @@ def evaluate_alerts_now():
                 shell = None
                 if ops:
                     shell = ops.limit_shell if alert.action == "limit" else ops.block_shell
-                run_shell_execution(service.device, shell, alert.action, service=service)
-                service.status = "limited" if alert.action == "limit" else "blocked"
+                execution = run_shell_execution(service.device, shell, alert.action,
+                                                service=service)
+                if not _shell_ok(execution):
+                    # Device was not limited/blocked: keep the real status
+                    # and un-record the firing so it retries next round.
+                    AlertFiring.objects.filter(alert=alert, service=service,
+                                               period_key=period_key).delete()
+                    fired -= 1
+                    log("system", "system",
+                        f"traffic alert {alert.percent}% shell failed",
+                        f"{service.server_name}: {execution.error}")
+                    continue
+                service.status = target
                 service.save(update_fields=["status", "updated_at"])
             if alert.send_email and alert.email_template and service.customer and service.customer.email:
                 subject = render_template(alert.email_template.subject, values)
@@ -179,6 +212,6 @@ def evaluate_alerts_now():
     return {"fired": fired}
 
 
-@shared_task
+@shared_task(soft_time_limit=1740, time_limit=1800)
 def evaluate_alerts():
     return evaluate_alerts_now()

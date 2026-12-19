@@ -111,10 +111,11 @@ const MENU: (MenuItem | MenuGroup)[] = [
                 [attr.aria-label]="i18n.t('منو', 'Menu')"><app-icon name="menu" [size]="22" /></button>
         <span class="top-title">FlowDS</span>
         <span class="spacer"></span>
-        <app-calendar-popover></app-calendar-popover>
+        <!-- LMP order: calendar popover immediately left of the bell (RTL). -->
         <a class="btn btn-ghost icon-btn" routerLink="/events"
            [attr.aria-label]="i18n.t('رویدادها', 'Events')"
            [title]="i18n.t('رویدادها', 'Events')"><app-icon name="bell" [size]="21" /></a>
+        <app-calendar-popover></app-calendar-popover>
 
         <div class="pop-wrap">
           <button type="button" class="btn btn-ghost icon-btn" (click)="togglePop('theme')"
@@ -208,14 +209,17 @@ const MENU: (MenuItem | MenuGroup)[] = [
     .collapsed .brand-name{display:none}
     .collapse-btn{margin-top:10px;border-top:1px solid var(--border);border-radius:0 0 14px 14px}
     .main{flex:1;min-width:0;display:flex;flex-direction:column}
-    .topbar{background:var(--glass-menu);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);box-shadow:none;position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:12px;padding:12px 20px;
+    .topbar{background:var(--glass-menu);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);box-shadow:none;position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:12px;
+      padding:calc(12px + env(safe-area-inset-top,0px)) calc(20px + env(safe-area-inset-right,0px)) 12px calc(20px + env(safe-area-inset-left,0px));
       border-bottom:1px solid var(--border)}
+    .topbar>*{flex:none}
+    .topbar>.spacer{flex:1 1 auto;min-width:0}
     .top-title{font-weight:900;font-size:18px;display:none}
     .spacer{flex:1}
     .burger{display:none}
     .pop-wrap{position:relative}
-    .popover{position:absolute;top:calc(100% + 10px);inset-inline-end:0;width:300px;z-index:80;background:var(--glass-menu);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);animation:page-in .25s ease both}
-    .popover.small{width:220px;padding:10px}
+    .topbar .popover{position:absolute;top:calc(100% + 10px);inset-inline-end:0;width:300px;max-width:calc(100vw - 32px);z-index:80;background:var(--glass-menu);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);animation:page-in .25s ease both}
+    .topbar .popover.small{width:220px;padding:10px}
     .seg{display:flex;gap:4px;background:var(--surface-2);padding:4px;border-radius:13px;margin-bottom:14px}
     .seg button{flex:1;border:none;background:transparent;padding:8px 6px;border-radius:10px;font-weight:800;font-size:12.5px;
       color:var(--muted);display:flex;align-items:center;justify-content:center;gap:5px}
@@ -229,16 +233,17 @@ const MENU: (MenuItem | MenuGroup)[] = [
     .pop-item:hover,.pop-item.active{background:var(--accent-soft)}
     .pop-item.danger{color:var(--danger)}
     .user-btn{gap:9px}
-    .avatar{width:36px;height:36px;border-radius:50%;background:var(--accent-gradient);color:#fff;display:grid;place-items:center}
+    .avatar{width:36px;height:36px;flex:none;border-radius:50%;background:var(--accent-gradient);color:#fff;display:grid;place-items:center}
     .username{font-weight:700;font-size:14px;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .content{flex:1;min-width:0}
     .scrim{display:none}
     @media (max-width:1024px){ .sidebar{position:fixed} }
     .topbar .icon-btn{width:38px;height:38px;min-height:38px;border-radius:999px;background:var(--surface);border:1px solid var(--border)}
     @media (max-width:900px){
-      .sidebar{position:fixed;inset-inline-start:0;top:0;transform:translateX(-110%);transition:transform .3s cubic-bezier(.22,1,.36,1)}
+      .sidebar{position:fixed;inset-inline-start:0;top:0;width:min(var(--sidebar-w),86vw);transform:translateX(-110%);visibility:hidden;
+        transition:transform .3s cubic-bezier(.22,1,.36,1),visibility 0s linear .3s}
       :host-context([dir="rtl"]) .sidebar{transform:translateX(110%)}
-      .mobile-open .sidebar{transform:none;box-shadow:var(--shadow)}
+      .mobile-open .sidebar{transform:none;visibility:visible;transition:transform .3s cubic-bezier(.22,1,.36,1);box-shadow:var(--shadow)}
       .collapsed .sidebar{width:var(--sidebar-w)}
       .collapsed .label,.collapsed .brand-name{display:inline}
       .collapsed .chev{display:grid}
@@ -248,8 +253,12 @@ const MENU: (MenuItem | MenuGroup)[] = [
       .username{display:none}
       .scrim{display:block;position:fixed;inset:0;background:rgba(12,14,28,.45);z-index:55;opacity:0;pointer-events:none;transition:opacity .3s}
       .mobile-open .scrim{opacity:1;pointer-events:auto}
-      .popover{width:min(300px,calc(100vw - 32px))}
+      .topbar{gap:6px;padding:calc(10px + env(safe-area-inset-top,0px)) calc(12px + env(safe-area-inset-right,0px)) 10px calc(12px + env(safe-area-inset-left,0px))}
+      .top-title{font-size:16px}
+      .user-btn{padding:1px;border-radius:999px}
+      .topbar .popover,.topbar .popover.small{position:fixed;top:calc(66px + env(safe-area-inset-top,0px));inset-inline:12px;width:auto;max-width:none}
     }
+    @media (max-width:380px){ .top-title{display:none} }
   `],
 })
 export class Shell implements OnInit {

@@ -140,10 +140,13 @@ class LoginView(APIView):
         if profile.totp_enabled:
             challenge = secrets.token_urlsafe(32)
             from django.core.cache import cache
-            cache.set(f"2fa:{challenge}", user.id, timeout=300)
+            cache.set(f"2fa:{challenge}", {"user_id": user.id, "attempts": 0}, timeout=300)
             return Response({"requires_2fa": True, "challenge": challenge})
         log("admin", user.username, "login", "", request)
         return Response(tokens_for(user))
+
+
+TOTP_MAX_ATTEMPTS = 5
 
 
 class Login2faView(APIView):
@@ -152,15 +155,23 @@ class Login2faView(APIView):
 
     def post(self, request):
         from django.core.cache import cache
-        user_id = cache.get(f"2fa:{request.data.get('challenge')}")
-        if not user_id:
+        key = f"2fa:{request.data.get('challenge')}"
+        state = cache.get(key)
+        if isinstance(state, int):  # legacy challenge format
+            state = {"user_id": state, "attempts": 0}
+        if not state:
             return error_response(request, "two_factor_challenge_expired", 400)
-        user = User.objects.filter(pk=user_id, is_active=True).first()
+        user = User.objects.filter(pk=state["user_id"], is_active=True).first()
         profile = profile_of(user) if user else None
         secret = decrypt(profile.totp_secret_enc) if profile else ""
         if not secret or not pyotp.TOTP(secret).verify(str(request.data.get("code", "")), valid_window=1):
+            state["attempts"] = state.get("attempts", 0) + 1
+            if state["attempts"] >= TOTP_MAX_ATTEMPTS:
+                cache.delete(key)  # challenge burned; log in again
+            else:
+                cache.set(key, state, timeout=300)
             return error_response(request, "two_factor_code_invalid", 401)
-        cache.delete(f"2fa:{request.data.get('challenge')}")
+        cache.delete(key)
         log("admin", user.username, "login 2fa", "", request)
         return Response(tokens_for(user))
 
@@ -171,7 +182,8 @@ class PhoneRequestView(APIView):
 
     def post(self, request):
         phone = str(request.data.get("phone", "")).strip()
-        profile = StaffProfile.objects.filter(phone=phone, user__is_active=True).first()
+        # An empty phone must never match profiles with no phone set.
+        profile = StaffProfile.objects.filter(phone=phone, user__is_active=True).first() if phone else None
         if profile:
             code = make_otp(phone, "phone_login")
             send_sms(phone, f"کد ورود FlowDS: {code}")
@@ -184,7 +196,7 @@ class PhoneVerifyView(APIView):
 
     def post(self, request):
         phone = str(request.data.get("phone", "")).strip()
-        profile = StaffProfile.objects.filter(phone=phone, user__is_active=True).first()
+        profile = StaffProfile.objects.filter(phone=phone, user__is_active=True).first() if phone else None
         if not profile or not check_otp(phone, "phone_login", request.data.get("code")):
             return error_response(request, "invalid_code", 401)
         log("admin", profile.user.username, "login phone", "", request)
@@ -196,21 +208,32 @@ class GoogleLoginView(APIView):
     throttle_classes = [AuthRateThrottle]
 
     def post(self, request):
-        credential = request.data.get("credential", "")
+        credential = str(request.data.get("credential", "") or "")
         settings = SystemSettings.load()
         if not settings.google_login_enabled or not settings.google_client_id:
             return error_response(request, "google_not_configured", 403)
+        if not credential:
+            return error_response(request, "google_invalid", 401)
         try:
             url = "https://oauth2.googleapis.com/tokeninfo?id_token=" + urllib.parse.quote(credential)
             with urllib.request.urlopen(url, timeout=10) as resp:
                 info = json.loads(resp.read().decode())
         except Exception:
             return error_response(request, "google_invalid", 401)
-        if settings.google_client_id and info.get("aud") != settings.google_client_id:
+        if info.get("aud") != settings.google_client_id:
             return error_response(request, "google_invalid", 401)
-        email = info.get("email", "")
-        profile = StaffProfile.objects.filter(google_email=email, user__is_active=True).first()
-        user = profile.user if profile else User.objects.filter(email=email, is_active=True).first()
+        if info.get("iss") not in ("accounts.google.com", "https://accounts.google.com"):
+            return error_response(request, "google_invalid", 401)
+        # An empty/unverified email must never match a staff profile with
+        # no google_email set (that was an authentication bypass).
+        email = str(info.get("email", "") or "").strip().lower()
+        verified = info.get("email_verified")
+        if not email or verified not in (True, "true", "True"):
+            return error_response(request, "google_invalid", 401)
+        profile = StaffProfile.objects.filter(google_email__iexact=email,
+                                              user__is_active=True).first()
+        user = profile.user if profile else User.objects.filter(
+            email__iexact=email, is_active=True).first()
         if not user:
             return error_response(request, "google_not_linked", 403)
         log("admin", user.username, "login google", "", request)
@@ -235,10 +258,15 @@ class TelegramLoginView(APIView):
         expected = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(expected, received):
             return error_response(request, "telegram_signature_invalid", 401)
-        if time.time() - int(data.get("auth_date", 0)) > 86400:
+        try:
+            auth_date = int(data.get("auth_date", 0))
+        except (TypeError, ValueError):
             return error_response(request, "telegram_expired", 401)
-        profile = StaffProfile.objects.filter(telegram_id=str(data.get("id", "")),
-                                              user__is_active=True).first()
+        if abs(time.time() - auth_date) > 86400:
+            return error_response(request, "telegram_expired", 401)
+        telegram_id = str(data.get("id", "") or "").strip()
+        profile = StaffProfile.objects.filter(telegram_id=telegram_id,
+                                              user__is_active=True).first() if telegram_id else None
         if not profile:
             return error_response(request, "telegram_not_linked", 403)
         log("admin", profile.user.username, "login telegram", "", request)
@@ -246,10 +274,12 @@ class TelegramLoginView(APIView):
 
 
 def _find_user(identifier):
+    if not identifier:
+        return None  # empty must never match users/profiles with blank fields
+    profile = StaffProfile.objects.filter(phone=identifier).first()
     return (User.objects.filter(username=identifier).first()
-            or User.objects.filter(email=identifier).first()
-            or (StaffProfile.objects.filter(phone=identifier).first().user
-                if StaffProfile.objects.filter(phone=identifier).exists() else None))
+            or User.objects.filter(email__iexact=identifier).first()
+            or (profile.user if profile else None))
 
 
 class PasswordForgotView(APIView):
@@ -280,12 +310,13 @@ class PasswordResetView(APIView):
 
     def post(self, request):
         identifier = str(request.data.get("identifier", "")).strip()
+        new_password = str(request.data.get("new_password", ""))
+        if len(new_password) < 8:
+            # Validate before consuming the one-time code.
+            return error_response(request, "password_too_short", 400, field="new_password")
         user = _find_user(identifier)
         if not user or not check_otp(identifier, "password_reset", request.data.get("code")):
             return error_response(request, "invalid_code", 400)
-        new_password = str(request.data.get("new_password", ""))
-        if len(new_password) < 8:
-            return error_response(request, "password_too_short", 400, field="new_password")
         user.set_password(new_password)
         user.save()
         log("admin", user.username, "password reset", "", request)
@@ -297,15 +328,39 @@ class MeView(APIView):
         return Response(UserSerializer(request.user, context={"request": request}).data)
 
     def patch(self, request):
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from django.core.validators import validate_email
         user = request.user
-        for field in ("email", "first_name", "last_name"):
-            if field in request.data:
-                setattr(user, field, request.data[field])
-        user.save()
         profile = profile_of(user)
+        # Login identifiers (phone / telegram / google email) must stay
+        # unique across staff, or login lookups become ambiguous.
         for field in ("phone", "telegram_id", "google_email"):
             if field in request.data:
-                setattr(profile, field, request.data[field])
+                value = str(request.data[field] or "").strip()
+                if field == "google_email":
+                    value = value.lower()
+                    if value:
+                        try:
+                            validate_email(value)
+                        except DjangoValidationError:
+                            return error_response(request, "validation_error", 400,
+                                                  field="google_email")
+                if value and StaffProfile.objects.filter(**{field: value}) \
+                        .exclude(pk=profile.pk).exists():
+                    return error_response(request, "validation_error", 400, field=field)
+                setattr(profile, field, value)
+        if "email" in request.data:
+            email = str(request.data["email"] or "").strip()
+            if email:
+                try:
+                    validate_email(email)
+                except DjangoValidationError:
+                    return error_response(request, "validation_error", 400, field="email")
+            user.email = email
+        for field in ("first_name", "last_name"):
+            if field in request.data:
+                setattr(user, field, str(request.data[field] or "")[:150])
+        user.save()
         avatar = request.FILES.get("avatar")
         if avatar:
             from .serializers import validate_avatar
@@ -332,24 +387,63 @@ class MePasswordView(APIView):
         return Response(ok_detail(request, "password_changed"))
 
 
+def _totp_attempts_exceeded(user):
+    from django.core.cache import cache
+    key = f"totp-attempts:{user.id}"
+    attempts = cache.get(key, 0) + 1
+    cache.set(key, attempts, timeout=300)
+    return attempts > TOTP_MAX_ATTEMPTS
+
+
+def _totp_attempts_reset(user):
+    from django.core.cache import cache
+    cache.delete(f"totp-attempts:{user.id}")
+
+
 class TotpSetupView(APIView):
     def post(self, request):
-        secret = pyotp.random_base32()
         profile = profile_of(request.user)
-        profile.totp_secret_enc = encrypt(secret)
-        profile.save(update_fields=["totp_secret_enc"])
+        if profile.totp_enabled:
+            # Replacing an active secret requires proving possession of
+            # the current one (or the account password) — a hijacked
+            # session alone must not be able to swap the second factor.
+            current = decrypt(profile.totp_secret_enc)
+            code = str(request.data.get("current_code", "") or "")
+            password = str(request.data.get("current_password", "") or "")
+            proven = (current and code
+                      and pyotp.TOTP(current).verify(code, valid_window=1)) \
+                or (password and request.user.check_password(password))
+            if not proven:
+                if _totp_attempts_exceeded(request.user):
+                    return error_response(request, "throttled", 429)
+                return error_response(request, "two_factor_code_invalid", 400,
+                                      field="current_code")
+            _totp_attempts_reset(request.user)
+        secret = pyotp.random_base32()
+        # Pending only: the active secret stays untouched until enable
+        # verifies a code from the new authenticator, so abandoning
+        # setup cannot lock the user out.
+        from django.core.cache import cache
+        cache.set(f"totp-pending:{request.user.id}", encrypt(secret), timeout=600)
         url = pyotp.TOTP(secret).provisioning_uri(name=request.user.username, issuer_name="FlowDS")
         return Response({"secret": secret, "otpauth_url": url})
 
 
 class TotpEnableView(APIView):
     def post(self, request):
+        from django.core.cache import cache
         profile = profile_of(request.user)
-        secret = decrypt(profile.totp_secret_enc)
+        pending = cache.get(f"totp-pending:{request.user.id}")
+        secret = decrypt(pending) if pending else decrypt(profile.totp_secret_enc)
         if not secret or not pyotp.TOTP(secret).verify(str(request.data.get("code", "")), valid_window=1):
+            if _totp_attempts_exceeded(request.user):
+                return error_response(request, "throttled", 429)
             return error_response(request, "invalid_code", 400)
+        _totp_attempts_reset(request.user)
+        profile.totp_secret_enc = encrypt(secret)
         profile.totp_enabled = True
-        profile.save(update_fields=["totp_enabled"])
+        profile.save(update_fields=["totp_secret_enc", "totp_enabled"])
+        cache.delete(f"totp-pending:{request.user.id}")
         return Response(ok_detail(request, "two_factor_enabled"))
 
 
@@ -357,11 +451,17 @@ class TotpDisableView(APIView):
     def post(self, request):
         profile = profile_of(request.user)
         secret = decrypt(profile.totp_secret_enc)
-        if secret and not pyotp.TOTP(secret).verify(str(request.data.get("code", "")), valid_window=1):
+        if secret and profile.totp_enabled and not pyotp.TOTP(secret).verify(
+                str(request.data.get("code", "")), valid_window=1):
+            if _totp_attempts_exceeded(request.user):
+                return error_response(request, "throttled", 429)
             return error_response(request, "invalid_code", 400)
+        _totp_attempts_reset(request.user)
         profile.totp_enabled = False
         profile.totp_secret_enc = ""
         profile.save(update_fields=["totp_enabled", "totp_secret_enc"])
+        from django.core.cache import cache
+        cache.delete(f"totp-pending:{request.user.id}")
         return Response(ok_detail(request, "two_factor_disabled"))
 
 
@@ -431,13 +531,24 @@ class SettingsView(APIView):
                                       field="terminal_device_ids")
             settings.terminal_device_ids = list(
                 Device.objects.filter(id__in=raw).values_list("id", flat=True))
-        plain = ["captcha_google_enabled", "captcha_custom_enabled", "google_site_key",
-                 "google_client_id", "google_login_enabled", "telegram_bot_username",
-                 "telegram_login_enabled", "sms_provider", "sms_username", "sms_sender",
-                 "sms_template", "language", "panel_name_fa", "panel_name_en"]
+        if "sms_provider" in request.data \
+                and request.data["sms_provider"] not in ("melipayamak", "ippanel"):
+            return error_response(request, "validation_error", 400, field="sms_provider")
+        bool_fields = ["captcha_google_enabled", "captcha_custom_enabled",
+                       "google_login_enabled", "telegram_login_enabled"]
+        for field in bool_fields:
+            if field in request.data and not isinstance(request.data[field], bool):
+                return error_response(request, "validation_error", 400, field=field)
+        plain = bool_fields + ["google_site_key", "google_client_id",
+                               "telegram_bot_username", "sms_provider", "sms_username",
+                               "sms_sender", "sms_template", "language",
+                               "panel_name_fa", "panel_name_en"]
         for field in plain:
             if field in request.data:
-                setattr(settings, field, request.data[field])
+                value = request.data[field]
+                if field not in bool_fields and not isinstance(value, str):
+                    return error_response(request, "validation_error", 400, field=field)
+                setattr(settings, field, value)
         secrets_map = {"google_secret": "google_secret_enc", "telegram_bot_token": "telegram_bot_token_enc",
                        "sms_password": "sms_password_enc", "sms_api_key": "sms_api_key_enc"}
         for field, target in secrets_map.items():

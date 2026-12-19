@@ -1,8 +1,11 @@
 import hashlib
+import hmac
 import secrets
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 
+from django.conf import settings
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 from rest_framework import permissions
 from rest_framework.response import Response
 
@@ -72,10 +75,24 @@ def confirm_delete(request, field, expected):
     return None
 
 
+OTP_MAX_ATTEMPTS = 5
+
+
+def _otp_hash(identifier, purpose, code):
+    # Keyed hash bound to identifier+purpose: a leaked hash cannot be
+    # brute-forced over the 1e6 code space without the server secret.
+    msg = f"{identifier}\n{purpose}\n{code}".encode()
+    return hmac.new(settings.SECRET_KEY.encode(), msg, hashlib.sha256).hexdigest()
+
+
 def make_otp(identifier, purpose):
     code = f"{secrets.randbelow(1000000):06d}"
+    # Only the newest code is valid; older live codes would multiply the
+    # guessing budget.
+    OtpCode.objects.filter(identifier=identifier, purpose=purpose,
+                           used=False).update(used=True)
     OtpCode.objects.create(identifier=identifier, purpose=purpose,
-                           code_hash=hashlib.sha256(code.encode()).hexdigest(),
+                           code_hash=_otp_hash(identifier, purpose, code),
                            expires_at=timezone.now() + timedelta(minutes=10))
     return code
 
@@ -83,15 +100,56 @@ def make_otp(identifier, purpose):
 def check_otp(identifier, purpose, code):
     otp = (OtpCode.objects.filter(identifier=identifier, purpose=purpose, used=False,
                                   expires_at__gt=timezone.now()).order_by("-created_at").first())
-    if not otp or otp.code_hash != hashlib.sha256(str(code).encode()).hexdigest():
+    if not otp:
+        return False
+    if not hmac.compare_digest(otp.code_hash,
+                               _otp_hash(identifier, purpose, str(code))):
+        otp.attempts += 1
+        if otp.attempts >= OTP_MAX_ATTEMPTS:
+            otp.used = True  # burned: even the right code no longer works
+        otp.save(update_fields=["attempts", "used"])
         return False
     otp.used = True
     otp.save(update_fields=["used"])
     return True
 
 
+def filter_created_between(qs, date_from=None, date_to=None, field="created_at"):
+    """Inclusive local-date range on a datetime field, as aware bounds.
+
+    Never ``__date`` lookups: on MySQL they compile to CONVERT_TZ, which
+    returns NULL when the server has no timezone tables loaded, so the
+    filter silently matched nothing in production. Raises ValueError on
+    an unparseable date so callers can answer 400 instead of 500.
+    """
+    tz = timezone.get_current_timezone()
+    if date_from:
+        day = parse_date(str(date_from))
+        if day is None:
+            raise ValueError("date_from")
+        start = timezone.make_aware(datetime.combine(day, time.min), tz)
+        qs = qs.filter(**{f"{field}__gte": start})
+    if date_to:
+        day = parse_date(str(date_to))
+        if day is None:
+            raise ValueError("date_to")
+        end = timezone.make_aware(datetime.combine(day, time.min), tz) + timedelta(days=1)
+        qs = qs.filter(**{f"{field}__lt": end})
+    return qs
+
+
 def run_shell_execution(device, shell, operation, service=None):
-    commands = render_shell(shell.body, service=service, device=device) if shell else []
+    try:
+        commands = render_shell(shell.body, service=service, device=device) if shell else []
+    except ValueError as exc:
+        # e.g. a legacy service row with an invalid IP: record a failed
+        # execution instead of raising (500) or sending anything.
+        execution = Execution.objects.create(
+            device=device, shell=shell, shell_name=shell.name if shell else "",
+            operation=operation, status="failed", log=str(exc), error=str(exc),
+            finished_at=timezone.now())
+        log("system", "system", f"shell {operation} on {device.name}", "failed")
+        return execution
     skipped_notes = []
     if service is not None and not service.bandwidth_mbps:
         kept = []
@@ -114,7 +172,14 @@ def run_shell_execution(device, shell, operation, service=None):
         return execution
     ok, full_log, error = sshutil.run_commands(device, commands, config_mode=True)
     execution.status = "success" if ok else "failed"
-    execution.error = "" if ok else (error or full_log.strip().splitlines()[-1] if full_log.strip() else "")
+    if ok:
+        execution.error = ""
+    elif error:
+        execution.error = error
+    elif full_log.strip():
+        execution.error = full_log.strip().splitlines()[-1]
+    else:
+        execution.error = ""
     execution.log = ("\n".join(skipped_notes) + "\n" + full_log) if skipped_notes else full_log
     execution.finished_at = timezone.now()
     execution.save()
@@ -137,8 +202,17 @@ def run_initial_or_delete(service):
     return execution
 
 
+def _shell_ok(execution):
+    """Status may follow the shell only when it succeeded — or when no
+    shell is configured at all (skipped: nothing on the device to fail,
+    the status is pure bookkeeping). A failed shell leaves the status
+    exactly as it was, so panel and device never disagree."""
+    return execution is not None and execution.status in ("success", "skipped")
+
+
 def restore_service(service):
-    """If limited/blocked, run that device's unlimit/unblock shell and reactivate."""
+    """If limited/blocked, run that device's unlimit/unblock shell and
+    reactivate only if that shell succeeded."""
     if service.status not in ("limited", "blocked"):
         return None
     if service.total_bytes and service.used_bytes >= service.total_bytes:
@@ -149,20 +223,23 @@ def restore_service(service):
     if ops:
         shell = ops.unlimit_shell if operation == "unlimit" else ops.unblock_shell
     execution = run_shell_execution(service.device, shell, operation, service=service)
-    service.status = "active"
-    service.save(update_fields=["status", "updated_at"])
+    if _shell_ok(execution):
+        service.status = "active"
+        service.save(update_fields=["status", "updated_at"])
     return execution
 
 
 def control_service(service, action):
-    """Manual limit/block: run that device's shell and set status."""
+    """Manual limit/block: run that device's shell; set the status only
+    if the shell succeeded."""
     ops = getattr(service.device, "operations", None)
     shell = None
     if ops:
         shell = ops.limit_shell if action == "limit" else ops.block_shell
     execution = run_shell_execution(service.device, shell, action, service=service)
-    service.status = "limited" if action == "limit" else "blocked"
-    service.save(update_fields=["status", "updated_at"])
+    if _shell_ok(execution):
+        service.status = "limited" if action == "limit" else "blocked"
+        service.save(update_fields=["status", "updated_at"])
     return execution
 
 
@@ -180,11 +257,16 @@ def enforce_traffic_limit(service):
         return None
     try:
         execution = control_service(service, "limit")
-    except Exception as exc:  # shell trouble must never leave it active
-        service.status = "limited"
-        service.save(update_fields=["status", "updated_at"])
+    except Exception as exc:
+        # Status stays active (device was not limited); the next
+        # collection / alert evaluation retries instead of the panel
+        # claiming "limited" while the device still passes traffic.
         log("system", "system", f"limit shell failed for {service.server_name}", str(exc))
-        execution = None
+        return None
+    if service.status != "limited":
+        log("system", "system", f"limit shell failed for {service.server_name}",
+            execution.error if execution else "")
+        return None
     log("system", "system", f"traffic exhausted, limited {service.server_name}",
         f"{service.used_bytes}/{service.total_bytes} bytes")
     return execution

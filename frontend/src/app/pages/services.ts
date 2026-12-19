@@ -2,6 +2,7 @@ import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Api, ApiError, Paged, Toasts } from '../core/api';
 import { I18n } from '../core/i18n';
+import { MatProgressBar } from '@angular/material/progress-bar';
 import { Icon } from '../shared/icon';
 import { DatePicker } from '../shared/date-picker';
 import { ChartCard, ChartKind, ConfirmDelete, Modal, Pager } from '../shared/ui';
@@ -58,7 +59,7 @@ const ENGLISH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 @Component({
   selector: 'app-services-page',
   standalone: true,
-  imports: [FormsModule, Icon, Modal, ConfirmDelete, Pager],
+  imports: [FormsModule, Icon, Modal, ConfirmDelete, Pager, MatProgressBar],
   template: `
     <div class="page">
       <div class="page-head">
@@ -138,15 +139,13 @@ const ENGLISH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
                       }
                     } @else { — }
                   </td>
-                  <td class="mono" dir="ltr">{{ s.interface_type }}{{ s.interface_name }}</td>
+                  <td class="mono" dir="ltr" style="white-space:nowrap">{{ s.interface_type }}{{ s.interface_name }}</td>
                   <td class="mono" dir="ltr">{{ i18n.num(s.bandwidth_mbps) }}m</td>
-                  <td>{{ i18n.bytes(s.monthly_traffic_bytes) }}</td>
+                  <td><bdi dir="ltr">{{ i18n.bytes(s.monthly_traffic_bytes) }}</bdi></td>
                   <td style="min-width:170px">
-                    <div>{{ i18n.bytes(s.used_bytes) }} / {{ remainingText(s) }}</div>
-                    <div class="progress" style="margin:6px 0" role="progressbar"
-                         [attr.aria-valuenow]="pct(s)" aria-valuemin="0" aria-valuemax="100">
-                      <div [style.width.%]="pct(s)"></div>
-                    </div>
+                    <div><bdi dir="ltr">{{ i18n.bytes(s.used_bytes) }} / {{ remainingText(s) }}</bdi></div>
+                    <mat-progress-bar mode="determinate" [value]="pct(s)"
+                                      class="flowds-progress" />
                     <span class="muted">{{ i18n.num(pctText(s)) }}{{ i18n.t('٪', '%') }}</span>
                   </td>
                   <td><span class="badge" [class]="statusClass(s.status)">{{ statusLabel(s.status) }}</span></td>
@@ -175,7 +174,7 @@ const ENGLISH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
               }
             </tbody>
           </table>
-          @if (loading()) {
+          @if (loading() && !rows().length) {
             <div class="empty">{{ i18n.d('loading') }}</div>
           } @else if (!rows().length) {
             <div class="empty">{{ i18n.d('noData') }}</div>
@@ -691,7 +690,7 @@ export class ServicesPage {
 @Component({
   selector: 'app-service-control-page',
   standalone: true,
-  imports: [FormsModule, Icon, Pager, DatePicker],
+  imports: [FormsModule, Icon, Pager, DatePicker, MatProgressBar],
   template: `
     <div class="page">
       <div class="page-head">
@@ -754,15 +753,13 @@ export class ServicesPage {
                   <td class="mono" dir="ltr">{{ s.service_code }}</td>
                   <td class="mono" dir="ltr">{{ s.server_name }}</td>
                   <td>{{ s.customer_name || s.customer_code || '—' }}</td>
-                  <td class="mono" dir="ltr">{{ s.interface_type }}{{ s.interface_name }}</td>
+                  <td class="mono" dir="ltr" style="white-space:nowrap">{{ s.interface_type }}{{ s.interface_name }}</td>
                   <td class="mono" dir="ltr">{{ i18n.num(s.bandwidth_mbps) }}m</td>
-                  <td>{{ i18n.bytes(s.monthly_traffic_bytes) }}</td>
+                  <td><bdi dir="ltr">{{ i18n.bytes(s.monthly_traffic_bytes) }}</bdi></td>
                   <td style="min-width:170px">
-                    <div>{{ i18n.bytes(s.used_bytes) }} / {{ remainingText(s) }}</div>
-                    <div class="progress" style="margin:6px 0" role="progressbar"
-                         [attr.aria-valuenow]="pct(s)" aria-valuemin="0" aria-valuemax="100">
-                      <div [style.width.%]="pct(s)"></div>
-                    </div>
+                    <div><bdi dir="ltr">{{ i18n.bytes(s.used_bytes) }} / {{ remainingText(s) }}</bdi></div>
+                    <mat-progress-bar mode="determinate" [value]="pct(s)"
+                                      class="flowds-progress" />
                     <span class="muted">{{ i18n.num(pct(s).toFixed(1)) }}{{ i18n.t('٪', '%') }}</span>
                   </td>
                   <td><span class="badge" [class]="statusClass(s.status)">{{ statusLabel(s.status) }}</span></td>
@@ -770,7 +767,7 @@ export class ServicesPage {
               }
             </tbody>
           </table>
-          @if (loading()) {
+          @if (loading() && !rows().length) {
             <div class="empty">{{ i18n.d('loading') }}</div>
           } @else if (!rows().length) {
             <div class="empty">{{ i18n.d('noData') }}</div>
@@ -894,7 +891,7 @@ export class ServiceControlPage {
                         [labels]="labels()" [series]="series()"
                         [kind]="kind()" [range]="range()"
                         (kindChange)="kind.set($event)" (rangeChange)="onRange($event)" />
-        @if (chartLoading()) {
+        @if (chartLoading() && !labels().length) {
           <div class="empty">{{ i18n.d('loading') }}</div>
         } @else if (!labels().length) {
           <div class="empty">{{ i18n.d('noData') }}</div>

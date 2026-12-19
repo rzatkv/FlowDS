@@ -11,7 +11,11 @@ WorkingDirectory=__APP_DIR__/backend
 EnvironmentFile=/etc/flowds/flowds.env
 Environment=DJANGO_SETTINGS_MODULE=flowds_prod_settings
 Environment=PYTHONDONTWRITEBYTECODE=1
-ExecStart=__APP_DIR__/venv/bin/celery -A config.celery:app worker --loglevel=INFO --concurrency=2 -Q collect
+Environment=TZ=Asia/Tehran
+# %%h passes a literal %h (hostname) to Celery; a bare %h is systemd's
+# home-dir specifier. Distinct hostnames let the installer ping each
+# worker (collect / scheduler / alerts) separately.
+ExecStart=__APP_DIR__/venv/bin/celery -A config.celery:app worker --loglevel=INFO --concurrency=2 --prefetch-multiplier=1 --hostname=collect@%%h -Q collect
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true

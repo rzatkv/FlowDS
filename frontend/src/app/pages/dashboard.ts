@@ -1,4 +1,7 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import {
+  Component, ElementRef, OnDestroy, OnInit, ViewChild, inject, signal,
+} from '@angular/core';
+import { GridStack, type GridStackWidget } from 'gridstack';
 import { RouterLink } from '@angular/router';
 import { Api } from '../core/api';
 import { autoRefresh } from '../core/auto-refresh';
@@ -82,10 +85,13 @@ const DEFAULT_LAYOUT: WidgetLayout[] = WIDGET_DEFS.map((d, i) => ({
         <button type="button" class="btn" (click)="load()"><app-icon name="refresh" [size]="17" />{{ i18n.t('تلاش دوباره', 'Retry') }}</button>
       </div>
     } @else {
-      <div class="widget-grid">
+      <div #grid class="grid-stack widget-grid">
         @for (def of visibleDefs(); track def.id) {
-          <section class="card widget" [style.grid-column]="'span ' + layoutOf(def.id).w"
-                   [style.min-height.px]="layoutOf(def.id).h * 110">
+          <div class="grid-stack-item" [attr.gs-id]="def.id"
+               [attr.gs-x]="layoutOf(def.id).x" [attr.gs-y]="layoutOf(def.id).y"
+               [attr.gs-w]="layoutOf(def.id).w" [attr.gs-h]="layoutOf(def.id).h"
+               gs-min-w="3" gs-max-h="6">
+          <section class="card widget grid-stack-item-content">
             <header class="widget-head">
               <span class="widget-icon"><app-icon [name]="def.icon" [size]="20" /></span>
               <h3>{{ i18n.t(def.fa, def.en) }}</h3>
@@ -93,7 +99,7 @@ const DEFAULT_LAYOUT: WidgetLayout[] = WIDGET_DEFS.map((d, i) => ({
               @if (def.link) {
                 <a class="btn btn-ghost btn-sm" [routerLink]="def.link">{{ i18n.t('مشاهده', 'View') }}</a>
               }
-              <button type="button" class="btn btn-ghost icon-btn" (click)="load()"
+              <button type="button" class="btn btn-ghost icon-btn" (click)="load(true)"
                       [attr.aria-label]="i18n.t('بازخوانی ویجت', 'Refresh widget')">
                 <app-icon name="refresh" [size]="16" />
               </button>
@@ -106,8 +112,7 @@ const DEFAULT_LAYOUT: WidgetLayout[] = WIDGET_DEFS.map((d, i) => ({
                 <app-icon name="eye-off" [size]="16" />
               </button>
               <button type="button" class="btn btn-ghost icon-btn drag-handle"
-                      [attr.aria-label]="i18n.t('جابه‌جایی ویجت', 'Move widget')"
-                      (pointerdown)="startDrag($event, def.id)">
+                      [attr.aria-label]="i18n.t('جابه‌جایی ویجت', 'Move widget')">
                 <app-icon name="drag" [size]="18" />
               </button>
             </header>
@@ -117,34 +122,30 @@ const DEFAULT_LAYOUT: WidgetLayout[] = WIDGET_DEFS.map((d, i) => ({
             } @else if (itemsOf(def.id).length) {
               <ul class="widget-list">
                 @for (item of itemsOf(def.id); track $index) {
-                  <li><span>{{ item.label }}</span><strong>{{ item.value }}</strong></li>
+                  <li><span>{{ item.label }}</span><strong><bdi>{{ item.value }}</bdi></strong></li>
                 }
               </ul>
             } @else {
               <div class="widget-value">{{ valueOf(def.id) }}</div>
             }
             }
-            <button type="button" class="resize-handle" [attr.aria-label]="i18n.t('تغییر اندازه ویجت', 'Resize widget')"
-                    (pointerdown)="startResize($event, def.id)">
-              <app-icon name="resize" [size]="15" />
-            </button>
           </section>
+          </div>
         }
       </div>
     }
   </div>`,
   styles: [`
-    .widget-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:16px}
+    .widget-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:16px;align-items:start}
     .widget{position:relative;min-width:0;overflow:hidden;transition:box-shadow .2s,transform .2s}
     .widget:hover{box-shadow:var(--shadow)}
+    :host ::ng-deep .widget .chart-box{height:252px}
     .widget-head{display:flex;align-items:center;gap:10px;margin-bottom:12px}
     .widget-head h3{margin:0;font-size:15.5px;font-weight:900;flex:1;min-width:0}
     .widget-icon{width:40px;height:40px;border-radius:13px;display:grid;place-items:center;background:var(--accent-gradient);color:#fff;flex:none}
     .spacer{flex:1}
     .drag-handle{cursor:grab;touch-action:none}
     .drag-handle:active{cursor:grabbing}
-    .resize-handle{position:absolute;bottom:6px;inset-inline-end:6px;width:30px;height:30px;border:none;border-radius:9px;
-      background:var(--surface-2);color:var(--muted);display:grid;place-items:center;cursor:nwse-resize;touch-action:none}
     .widget-value{font-size:32px;font-weight:900;padding:14px 4px}
     .widget-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
     .widget-list li{display:flex;justify-content:space-between;gap:12px;padding:9px 2px;border-bottom:1px solid var(--border);font-size:14px}
@@ -166,7 +167,6 @@ const DEFAULT_LAYOUT: WidgetLayout[] = WIDGET_DEFS.map((d, i) => ({
     .summary-text p{font-size:28px;font-weight:800;line-height:1.1;margin:0}
     .summary-deco{position:absolute;inset-inline-end:-4px;top:50%;transform:translateY(-50%);opacity:.14;pointer-events:none}
     @media (max-width:1100px){ .dashboard-summary{grid-template-columns:repeat(2,minmax(0,1fr))} }
-    @media (max-width:900px){ .widget{grid-column:span 12 !important} }
     @media (max-width:640px){
       .dashboard-summary{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
       .summary-box{padding:12px;gap:10px;border-radius:18px}
@@ -177,7 +177,7 @@ const DEFAULT_LAYOUT: WidgetLayout[] = WIDGET_DEFS.map((d, i) => ({
     }
   `],
 })
-export class DashboardPage implements OnInit {
+export class DashboardPage implements OnInit, OnDestroy {
   i18n = inject(I18n);
   private api = inject(Api);
   defs = WIDGET_DEFS;
@@ -188,6 +188,16 @@ export class DashboardPage implements OnInit {
   data = signal<DashboardData>({});
   layout = signal<WidgetLayout[]>(this.readLocalLayout());
   collapsed = signal<Set<string>>(new Set());
+  private gridEl?: ElementRef<HTMLDivElement>;
+  // Setter (not AfterViewChecked): signal-driven updates do not run
+  // view-checked hooks, but the query setter fires when the grid
+  // container enters/leaves the DOM (loading -> loaded).
+  @ViewChild('grid') set gridRef(el: ElementRef<HTMLDivElement> | undefined) {
+    this.gridEl = el;
+    if (el) queueMicrotask(() => this.initGrid(false));
+  }
+  private grid: GridStack | null = null;
+  private gridKey = '';
   summaryCards = [
     { id: 'active_services', icon: 'services', tone: 'violet', fa: 'سرویس‌های فعال', en: 'Active Services', link: '/services' },
     { id: 'customers', icon: 'customers', tone: 'blue', fa: 'مشتریان', en: 'Customers', link: '/customers' },
@@ -212,28 +222,90 @@ export class DashboardPage implements OnInit {
 
   ngOnInit(): void { this.load(); }
 
+  private loadedOnce = false;
+  private layoutLoaded = false;
+
   load(silent = false): void {
-    if (!silent) {
+    // Only the very first load may replace the page with a loading card.
+    // Every later update (widget refresh, 30s auto-refresh) swaps data
+    // in place: the grid, its height and the scroll position never move.
+    const first = !this.loadedOnce && !silent;
+    if (first) {
       this.loading.set(true);
       this.failed.set(false);
     }
     this.api.get<DashboardData>('dashboard/', {}, false).subscribe({
-      next: (d) => { this.data.set(d); this.loading.set(false); this.failed.set(false); },
-      error: () => { this.loading.set(false); if (!silent) this.failed.set(true); },
+      next: (d) => {
+        this.data.set(d); this.loadedOnce = true;
+        this.loading.set(false); this.failed.set(false);
+      },
+      error: () => { this.loading.set(false); if (first) this.failed.set(true); },
     });
-    this.api.get<{ widgets: WidgetLayout[] }>('dashboard/layout/', {}, false).subscribe({
-      next: (r) => { if (r.widgets?.length) this.layout.set(this.mergeLayout(r.widgets)); },
-      error: () => undefined,
-    });
+    if (!this.layoutLoaded) {
+      this.layoutLoaded = true;
+      this.api.get<{ widgets: WidgetLayout[] }>('dashboard/layout/', {}, false).subscribe({
+        next: (r) => { if (r.widgets?.length) this.layout.set(this.mergeLayout(r.widgets)); },
+        error: () => undefined,
+      });
+    }
   }
 
   visibleDefs() {
-    return [...this.defs]
-      .filter((d) => this.layoutOf(d.id).visible)
-      .sort((a, b) => {
-        const la = this.layoutOf(a.id); const lb = this.layoutOf(b.id);
-        return la.y - lb.y || la.x - lb.x;
+    // GridStack positions widgets absolutely from x/y; DOM order stays
+    // the definition order so Angular never reorders managed nodes.
+    return this.defs.filter((d) => this.layoutOf(d.id).visible);
+  }
+
+  private initGrid(force: boolean): void {
+    const el = this.gridEl?.nativeElement;
+    if (!el) return;
+    const key = this.visibleDefs().map((d) => d.id).join(',');
+    if (!force && this.grid && key === this.gridKey) return;
+    // First render, or the visible set changed (hide/show): rebuild so
+    // GridStack manages exactly the nodes Angular rendered.
+    this.grid?.destroy(false);
+    const grid = GridStack.init({
+      column: 12,
+      cellHeight: 196,
+      margin: 8,
+      handle: '.drag-handle',
+      // GridStack's default drag-cancel list includes <button>, which
+      // would make our button handle undraggable.
+      draggable: { cancel: 'input,textarea,select,option' },
+      rtl: document.dir === 'rtl',
+      mode: 'top',
+      columnOpts: {
+        breakpoints: [{ w: 900, c: 1, layout: 'list' }],
+        breakpointForWindow: true,
+      },
+      resizable: { handles: 'se' },
+    }, el);
+    if (!grid) return;
+    this.grid = grid;
+    this.gridKey = key;
+    const persist = (): void => this.persistGridLayout();
+    grid.on('dragstop', persist);
+    grid.on('resizestop', persist);
+  }
+
+  ngOnDestroy(): void {
+    this.grid?.destroy(false);
+    this.grid = null;
+  }
+
+  private persistGridLayout(): void {
+    if (!this.grid) return;
+    const items = this.grid.save(false) as GridStackWidget[];
+    // In the 1-column mobile layout x/w are rewritten by GridStack;
+    // never persist those over the desktop layout.
+    if (window.innerWidth <= 900) return;
+    for (const item of items) {
+      if (!item.id) continue;
+      this.updateLayout(String(item.id), {
+        x: item.x ?? 0, y: item.y ?? 0, w: item.w ?? 6, h: item.h ?? 2,
       });
+    }
+    this.saveLayout();
   }
 
   layoutOf(id: string): WidgetLayout {
@@ -257,49 +329,10 @@ export class DashboardPage implements OnInit {
   toggleVisible(id: string): void {
     this.updateLayout(id, { visible: !this.layoutOf(id).visible });
     this.saveLayout();
+    // DOM gains/loses a widget node: rebuild GridStack over the new set.
+    setTimeout(() => this.initGrid(true), 0);
   }
 
-  startDrag(event: PointerEvent, id: string): void {
-    event.preventDefault();
-    const startX = event.clientX; const startY = event.clientY;
-    const origin = { ...this.layoutOf(id) };
-    const move = (e: PointerEvent) => {
-      const dx = Math.round((e.clientX - startX) / 90) * (document.dir === 'rtl' ? -1 : 1);
-      const dy = Math.round((e.clientY - startY) / 90);
-      this.updateLayout(id, {
-        x: Math.min(11, Math.max(0, origin.x + dx)),
-        y: Math.max(0, origin.y + dy),
-      });
-    };
-    const up = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-      this.saveLayout();
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
-  }
-
-  startResize(event: PointerEvent, id: string): void {
-    event.preventDefault();
-    const startX = event.clientX; const startY = event.clientY;
-    const origin = { ...this.layoutOf(id) };
-    const move = (e: PointerEvent) => {
-      const dw = Math.round((e.clientX - startX) / 90) * (document.dir === 'rtl' ? -1 : 1);
-      const dh = Math.round((e.clientY - startY) / 110);
-      this.updateLayout(id, {
-        w: Math.min(12, Math.max(3, origin.w + dw)),
-        h: Math.min(6, Math.max(1, origin.h + dh)),
-      });
-    };
-    const up = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-      this.saveLayout();
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
-  }
 
   private updateLayout(id: string, patch: Partial<WidgetLayout>): void {
     this.layout.update((list) => {

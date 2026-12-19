@@ -84,6 +84,7 @@ class OtpCode(models.Model):
     code_hash = models.CharField(max_length=128)
     expires_at = models.DateTimeField()
     used = models.BooleanField(default=False)
+    attempts = models.PositiveSmallIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
 
 
@@ -132,6 +133,7 @@ class Execution(models.Model):
     operation = models.CharField(max_length=64, blank=True)
     status = models.CharField(max_length=32, default="running")
     log = models.TextField(blank=True)
+    error = models.TextField(blank=True, default="")
     started_at = models.DateTimeField(auto_now_add=True)
     finished_at = models.DateTimeField(null=True, blank=True)
 

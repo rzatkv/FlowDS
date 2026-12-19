@@ -1,5 +1,5 @@
 [Unit]
-Description=FlowDS Celery scheduler worker (exact-interval dispatch, alerts)
+Description=FlowDS Celery scheduler worker (exact-interval dispatch tick only)
 After=network.target mysql.service mysqld.service redis-server.service redis.service
 Wants=network.target
 
@@ -11,7 +11,13 @@ WorkingDirectory=__APP_DIR__/backend
 EnvironmentFile=/etc/flowds/flowds.env
 Environment=DJANGO_SETTINGS_MODULE=flowds_prod_settings
 Environment=PYTHONDONTWRITEBYTECODE=1
-ExecStart=__APP_DIR__/venv/bin/celery -A config.celery:app worker --loglevel=INFO --concurrency=1 -Q scheduler
+Environment=TZ=Asia/Tehran
+# Only the 1-second dispatch tick runs here: alert evaluation / monthly
+# reset (SSH/SMTP) live on flowds-alerts so they can never starve the
+# tick and slip the admin's exact collect interval. %%h passes a
+# literal %h (hostname) to Celery; a bare %h is systemd's home-dir
+# specifier. Distinct hostnames let the installer ping each worker.
+ExecStart=__APP_DIR__/venv/bin/celery -A config.celery:app worker --loglevel=INFO --concurrency=1 --prefetch-multiplier=1 --hostname=scheduler@%%h -Q scheduler
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true

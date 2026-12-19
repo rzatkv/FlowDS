@@ -4,6 +4,8 @@
 @import "@fontsource-variable/noto-sans-jp";
 @import "@fontsource-variable/noto-sans-kr";
 @import "tailwindcss";
+@import "@angular/material/prebuilt-themes/azure-blue.css";
+@import "gridstack/dist/gridstack.min.css";
 
 :root{
   --bg:#F6F6FB; --surface:#FFFFFF; --surface-2:#F0F0F8; --text:#191B2E; --muted:#666B85;
@@ -404,3 +406,34 @@ table.tbl tbody tr:hover{background:var(--surface-2)}
   .card{padding:16px;border-radius:20px}
   .table-wrap{max-height:none}
 }
+
+/* ---------- PWA / mobile audit layer ---------- */
+html{-webkit-text-size-adjust:100%}
+@media (max-width:700px){
+  /* 16px form text stops iOS Safari auto-zooming on focus */
+  .input,select.input,textarea.input{font-size:16px}
+  .page{padding-bottom:calc(26px + env(safe-area-inset-bottom,0px))}
+  .ops .icon-btn{width:36px;height:36px;min-height:36px}
+}
+
+/* ---------- Angular Material (SnackBar / ProgressBar) in FlowDS glass ---------- */
+.mat-mdc-snack-bar-container.flowds-toast{
+  --mdc-snackbar-container-color:var(--glass-menu,var(--glass));
+  --mdc-snackbar-supporting-text-color:var(--text);
+  --mdc-snackbar-container-shape:16px;
+  backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);
+  border:1px solid var(--glass-border);border-inline-start:4px solid var(--accent);
+  border-radius:16px;box-shadow:var(--shadow-lg,var(--shadow));
+  font-family:inherit;font-weight:600;max-width:min(560px,calc(100vw - 36px))}
+.mat-mdc-snack-bar-container.flowds-toast-ok{border-inline-start-color:var(--success)}
+.mat-mdc-snack-bar-container.flowds-toast-err{border-inline-start-color:var(--danger)}
+.mat-mdc-progress-bar.flowds-progress{
+  --mdc-linear-progress-active-indicator-color:var(--accent);
+  --mdc-linear-progress-track-color:var(--surface-2);
+  height:10px;border-radius:999px;overflow:hidden;margin:6px 0;
+  box-shadow:inset 0 2px 5px rgba(20,18,60,.12)}
+.mat-mdc-progress-bar.flowds-progress .mdc-linear-progress__bar-inner{
+  border-top-width:10px;border-color:var(--accent)}
+.mat-mdc-snack-bar-container.flowds-toast .mdc-snackbar__surface{
+  background:var(--glass);color:var(--text);border-radius:16px;box-shadow:none}
+.mat-mdc-snack-bar-container.flowds-toast .mdc-snackbar__label{color:var(--text)}

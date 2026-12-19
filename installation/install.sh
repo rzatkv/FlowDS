@@ -8,6 +8,10 @@
 # Update / repair (keeps database, env file, uploads; prunes upstream-deleted files):
 #   sudo bash /opt/flowds/app/installation/install.sh --repair
 #
+# Clock: every install/repair sets the server time zone to Asia/Tehran
+# and enables NTP synchronization (chrony/systemd-timesyncd), so the
+# panel clock and the system clock are the same Tehran time.
+#
 # Security: secrets are generated on the server and stored only in
 # /etc/flowds/flowds.env (0640 root:flowds). They are never printed, except the
 # initial admin credentials, printed once when the admin is first created.
@@ -24,6 +28,8 @@ ENV_DIR="/etc/flowds"
 ENV_FILE="${ENV_DIR}/flowds.env"
 APP_USER="flowds"
 WEB_PORT="8001"
+FLOWDS_TZ="Asia/Tehran"
+CLOCK_SYNCED=0
 
 REPAIR=0
 DOMAIN="${FLOWDS_DOMAIN:-}"
@@ -126,6 +132,74 @@ version_ge() { # version_ge <have> <want>
     [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" = "$2" ]
 }
 
+# Set the server zone to Asia/Tehran and make the clock NTP-synchronized.
+# Runs on install AND repair, before MySQL/services start, so everything
+# picks the zone up. Never fatal: the app and panel are pinned to Tehran
+# regardless, so a blocked NTP server only earns a loud warning.
+sync_server_clock() {
+    if [ ! -f "/usr/share/zoneinfo/${FLOWDS_TZ}" ]; then
+        pkg_install tzdata || true
+    fi
+    if have timedatectl; then
+        timedatectl set-timezone "${FLOWDS_TZ}" || true
+    fi
+    local cur=""
+    if have timedatectl; then
+        cur="$(timedatectl show -p Timezone --value 2>/dev/null || true)"
+    fi
+    if [ "${cur}" != "${FLOWDS_TZ}" ] && [ -f "/usr/share/zoneinfo/${FLOWDS_TZ}" ]; then
+        # No systemd/dbus answer (container, minimal image): set it directly.
+        ln -sf "/usr/share/zoneinfo/${FLOWDS_TZ}" /etc/localtime || true
+        printf '%s\n' "${FLOWDS_TZ}" 2>/dev/null > /etc/timezone || true
+        cur="$(readlink /etc/localtime 2>/dev/null | sed 's|.*/zoneinfo/||' || true)"
+    fi
+    if [ "${cur}" = "${FLOWDS_TZ}" ]; then
+        log "Server time zone set to ${FLOWDS_TZ}."
+    else
+        warn "Could not set the server time zone to ${FLOWDS_TZ} (now: ${cur:-unknown}); the panel still shows Tehran time."
+    fi
+    # NTP: enable synchronization and make sure a sync daemon really runs
+    # (chronyd on RHEL family, chrony/systemd-timesyncd on Debian family).
+    if have timedatectl; then
+        timedatectl set-ntp true || true
+    fi
+    local ntp_svc="" svc
+    for svc in chronyd chrony systemd-timesyncd; do
+        if systemctl cat "${svc}" >/dev/null 2>&1; then ntp_svc="${svc}"; break; fi
+    done
+    if [ -z "${ntp_svc}" ]; then
+        pkg_install chrony || true
+        for svc in chronyd chrony; do
+            if systemctl cat "${svc}" >/dev/null 2>&1; then ntp_svc="${svc}"; break; fi
+        done
+    fi
+    if [ -n "${ntp_svc}" ]; then
+        systemctl enable --now "${ntp_svc}" >/dev/null 2>&1 \
+            || systemctl restart "${ntp_svc}" >/dev/null 2>&1 || true
+        log "NTP synchronization service: ${ntp_svc}"
+    else
+        warn "No NTP synchronization service (chrony/systemd-timesyncd) could be installed."
+    fi
+    if have chronyc; then
+        # Step the clock now if it is off, instead of slewing for hours.
+        chronyc makestep >/dev/null 2>&1 || true
+    fi
+    local i synced=""
+    for i in $(seq 1 15); do
+        if have timedatectl; then
+            synced="$(timedatectl show -p NTPSynchronized --value 2>/dev/null || true)"
+        fi
+        [ "${synced}" = "yes" ] && break
+        sleep 2
+    done
+    if [ "${synced}" = "yes" ]; then
+        CLOCK_SYNCED=1
+        log "Clock is NTP-synchronized: $(date '+%Y-%m-%d %H:%M:%S %Z %z' 2>/dev/null || true)"
+    else
+        warn "Clock is not NTP-synchronized yet ($(date '+%Y-%m-%d %H:%M:%S %Z %z' 2>/dev/null || echo unknown)); check: timedatectl status / chronyc tracking. Installation continues."
+    fi
+}
+
 step "Updating package lists"
 pkg_update
 tick
@@ -142,6 +216,9 @@ if [ -n "${MISSING}" ] || ! have gcc; then
 fi
 for cmd in curl git rsync openssl gcc; do have "${cmd}" || die "Required tool was not installed: ${cmd}"; done
 
+tick
+step "Setting time zone (Asia/Tehran) and NTP synchronization"
+sync_server_clock
 tick
 step "Checking Python 3.12+"
 # ------------------------------------------------------------------- Python
@@ -337,6 +414,8 @@ FLOWDS_STATIC_ROOT=${STATIC_ROOT}
 FLOWDS_MEDIA_ROOT=${MEDIA_ROOT}
 FLOWDS_COOKIE_SECURE=0
 FLOWDS_HSTS_SECONDS=0
+FLOWDS_TIME_ZONE=${FLOWDS_TZ}
+TZ=${FLOWDS_TZ}
 EOF
     umask 022
 else
@@ -351,6 +430,16 @@ else
         sed -i "s|^FLOWDS_ALLOWED_HOSTS=|FLOWDS_ALLOWED_HOSTS=${DOMAIN},|" "${ENV_FILE}"
     fi
 fi
+# Self-heal the clock settings in an existing env file too (repair):
+# the app, Celery and every child process run in Tehran time.
+for kv in "FLOWDS_TIME_ZONE=${FLOWDS_TZ}" "TZ=${FLOWDS_TZ}"; do
+    key="${kv%%=*}"
+    if grep -q "^${key}=" "${ENV_FILE}"; then
+        sed -i "s|^${key}=.*|${kv}|" "${ENV_FILE}"
+    else
+        printf '%s\n' "${kv}" >> "${ENV_FILE}"
+    fi
+done
 chown "root:${APP_USER}" "${ENV_FILE}"
 chmod 640 "${ENV_FILE}"
 # shellcheck disable=SC1090
@@ -406,6 +495,27 @@ GRANT ALL PRIVILEGES ON flowds.* TO 'flowds'@'127.0.0.1';
 GRANT ALL PRIVILEGES ON flowds.* TO 'flowds'@'localhost';
 FLUSH PRIVILEGES;
 SQL
+# MySQL clock in the same zone: load the named-zone tables, and only
+# persist default-time-zone after CONVERT_TZ proves they really work
+# (a named zone without tables would stop MySQL from starting).
+if have mysql_tzinfo_to_sql && [ -f "/usr/share/zoneinfo/${FLOWDS_TZ}" ]; then
+    mysql_tzinfo_to_sql "/usr/share/zoneinfo/${FLOWDS_TZ}" "${FLOWDS_TZ}" 2>/dev/null \
+        | "${MYSQL_ROOT[@]}" --force mysql >/dev/null 2>&1 || true
+fi
+MYSQL_TZ_OK="$("${MYSQL_ROOT[@]}" -N -e "SELECT CONVERT_TZ('2026-01-01 12:00:00','UTC','${FLOWDS_TZ}') IS NOT NULL" 2>/dev/null || echo 0)"
+if [ "${MYSQL_TZ_OK}" = "1" ]; then
+    "${MYSQL_ROOT[@]}" -e "SET GLOBAL time_zone = '${FLOWDS_TZ}';" || true
+    for cnf_dir in /etc/mysql/conf.d /etc/my.cnf.d; do
+        if [ -d "${cnf_dir}" ]; then
+            printf '[mysqld]\ndefault-time-zone = %s\n' "${FLOWDS_TZ}" \
+                > "${cnf_dir}/flowds-timezone.cnf" || true
+            break
+        fi
+    done
+    log "MySQL time zone set to ${FLOWDS_TZ}."
+else
+    warn "MySQL time zone tables could not be loaded; database clock left as-is (the app stores UTC and displays Tehran time)."
+fi
 
 tick
 step "Setting up Redis"
@@ -502,7 +612,7 @@ for cand in "${APP_DIR}/frontend/dist/flowds/browser" "${APP_DIR}/frontend/dist/
 done
 [ -n "${DIST_DIR}" ] || die "Frontend build output not found (frontend/dist)."
 # PWA must really be live: manifest, service worker and install icons.
-for pwa_file in manifest.webmanifest ngsw-worker.js ngsw.json icons/icon-192.png icons/icon-512.png; do
+for pwa_file in manifest.webmanifest ngsw-worker.js ngsw.json icons/icon-192.png icons/icon-512.png icons/icon-maskable-512.png icons/apple-touch-icon.png; do
     [ -s "${DIST_DIR}/${pwa_file}" ] || die "PWA file missing from build output: ${pwa_file}"
 done
 log "PWA manifest, service worker and install icons present in build output."
@@ -514,19 +624,19 @@ tick
 step "Installing services"
 # ----------------------------------------------------------------- systemd
 log "Installing systemd services"
-for unit in flowds-web flowds-celery flowds-scheduler flowds-celery-beat; do
+for unit in flowds-web flowds-celery flowds-scheduler flowds-alerts flowds-celery-beat; do
     sed "s|__APP_DIR__|${APP_DIR}|g" "${APP_DIR}/deploy/systemd/${unit}.service" \
         > "/etc/systemd/system/${unit}.service"
     chmod 644 "/etc/systemd/system/${unit}.service"
 done
 systemctl daemon-reload
-systemctl enable flowds-web flowds-celery flowds-scheduler flowds-celery-beat >/dev/null
+systemctl enable flowds-web flowds-celery flowds-scheduler flowds-alerts flowds-celery-beat >/dev/null
 # Drop Celery beat's persistent schedule: it can keep an old tick interval
 # alive across repairs, which made collection run at the wrong period.
 rm -f /var/lib/flowds/celerybeat-schedule /var/lib/flowds/celerybeat-schedule.db \
       /var/lib/flowds/celerybeat-schedule.dat /var/lib/flowds/celerybeat-schedule.bak \
       /var/lib/flowds/celerybeat-schedule.dir
-systemctl restart flowds-web flowds-celery flowds-scheduler flowds-celery-beat
+systemctl restart flowds-web flowds-celery flowds-scheduler flowds-alerts flowds-celery-beat
 
 tick
 step "Configuring Nginx"
@@ -601,9 +711,59 @@ tick
 step "Verifying installation"
 # ------------------------------------------------------------------ verify
 log "Final verification"
-for svc in flowds-web flowds-celery flowds-scheduler flowds-celery-beat nginx; do
-    systemctl is-active --quiet "${svc}" || die "Service ${svc} is not active: systemctl status ${svc}"
-    log "Service ${svc}: active"
+# A crash-looping service can look "active" in the instant right after
+# restart (RestartSec=5): that is how a dead scheduler/collect worker
+# passed verification while collection silently never ran. So snapshot
+# every MainPID, prove each Celery worker answers a live ping, wait,
+# then require the same PIDs still active.
+VERIFY_SERVICES="flowds-web flowds-celery flowds-scheduler flowds-alerts flowds-celery-beat nginx"
+declare -A SERVICE_PIDS=()
+# shellcheck disable=SC2086 # service list is intentionally word-split
+for svc in ${VERIFY_SERVICES}; do
+    systemctl is-active --quiet "${svc}" \
+        || die "Service ${svc} is not active after restart. Check: systemctl status ${svc} ; journalctl -u ${svc} -n 50 --no-pager"
+    SERVICE_PIDS["${svc}"]="$(systemctl show -p MainPID --value "${svc}" 2>/dev/null || echo 0)"
+    log "Service ${svc}: active (PID ${SERVICE_PIDS[${svc}]})"
+done
+# Live worker check: each worker has its own Celery hostname
+# (collect@/scheduler@/alerts@), so a pong from each proves that exact
+# worker is connected to the broker and consuming its queue, not merely
+# that systemd started a process. Retry while workers finish starting,
+# then fail clearly naming the worker that never answered.
+celery_ping() {
+    runuser -u "${APP_USER}" -- bash -c '
+        set -a; . "$1"; set +a
+        export DJANGO_SETTINGS_MODULE=flowds_prod_settings PYTHONDONTWRITEBYTECODE=1
+        cd "$2/backend" || exit 1
+        exec "$2/venv/bin/celery" -A config.celery:app inspect ping --timeout=5' \
+        _ "${ENV_FILE}" "${APP_DIR}" 2>&1 || true
+}
+PING_OUT=""
+MISSING_WORKERS=""
+for _ in $(seq 1 10); do
+    PING_OUT="$(celery_ping)"
+    MISSING_WORKERS=""
+    for worker in collect scheduler alerts; do
+        printf '%s\n' "${PING_OUT}" | grep -q "^-> ${worker}@" \
+            || MISSING_WORKERS="${MISSING_WORKERS} ${worker}"
+    done
+    [ -z "${MISSING_WORKERS}" ] && break
+    sleep 5
+done
+printf '%s\n' "${PING_OUT}"
+[ -z "${MISSING_WORKERS}" ] \
+    || die "Celery worker(s) not responding to ping:${MISSING_WORKERS} (collect=flowds-celery, scheduler=flowds-scheduler, alerts=flowds-alerts); traffic collection would not run. Check: systemctl status flowds-celery flowds-scheduler flowds-alerts ; journalctl -u flowds-scheduler -n 50 --no-pager"
+log "Celery workers collect, scheduler and alerts all answered ping."
+sleep 10
+# shellcheck disable=SC2086 # service list is intentionally word-split
+for svc in ${VERIFY_SERVICES}; do
+    systemctl is-active --quiet "${svc}" \
+        || die "Service ${svc} stopped during verification (crash loop?). Check: systemctl status ${svc} ; journalctl -u ${svc} -n 50 --no-pager"
+    NOW_PID="$(systemctl show -p MainPID --value "${svc}" 2>/dev/null || echo 0)"
+    if [ "${NOW_PID}" != "${SERVICE_PIDS[${svc}]}" ] || [ "${NOW_PID}" = "0" ]; then
+        die "Service ${svc} restarted during verification (PID ${SERVICE_PIDS[${svc}]} -> ${NOW_PID}); it is crash-looping. Check: journalctl -u ${svc} -n 50 --no-pager"
+    fi
+    log "Service ${svc}: still active, same PID ${NOW_PID}"
 done
 HEALTH=""
 for _ in $(seq 1 20); do
@@ -616,7 +776,7 @@ log "Backend health: ${HEALTH}"
 NGINX_HEALTH="$(curl -fsS -H "Host: ${DOMAIN:-localhost}" "http://127.0.0.1/health/" 2>/dev/null || true)"
 [ -n "${NGINX_HEALTH}" ] || die "No health response from Nginx."
 log "Nginx health: ${NGINX_HEALTH}"
-for pwa_path in /manifest.webmanifest /ngsw-worker.js /icons/icon-192.png /icons/icon-512.png; do
+for pwa_path in /manifest.webmanifest /ngsw-worker.js /ngsw.json /icons/icon-192.png /icons/icon-512.png /icons/icon-maskable-512.png /icons/apple-touch-icon.png; do
     [ -s "${WWW_ROOT}${pwa_path}" ] || die "PWA file missing from web root: ${pwa_path}"
     if [ -n "${DOMAIN}" ] && [ -d "/etc/letsencrypt/live/${DOMAIN}" ]; then
         curl -fsSk -o /dev/null --resolve "${DOMAIN}:443:127.0.0.1" "https://${DOMAIN}${pwa_path}" \
@@ -647,6 +807,7 @@ if [ "${ADMIN_CREATED}" -eq 1 ]; then
     say "  Admin password   : ${ADMIN_PASSWORD}  (shown only once)"
     say "  Change the password from inside the panel after first login."
 fi
+say "  Time zone        : ${FLOWDS_TZ} (server, database and panel; NTP $([ "${CLOCK_SYNCED}" -eq 1 ] && echo synchronized || echo 'enabled, sync pending'))"
 say "  Firewall         : open ports 80 and 443 (ufw allow 80,443/tcp or firewall-cmd --add-service=http --add-service=https --permanent)."
 say "  Update / repair  : sudo bash ${APP_DIR}/installation/install.sh --repair"
 [ "${REPAIR}" -eq 1 ] && say "  Repair mode: database, settings and uploads were kept."

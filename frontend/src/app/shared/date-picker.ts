@@ -1,8 +1,9 @@
 import { Component, EventEmitter, Input, Output, inject, signal } from '@angular/core';
 import { I18n } from '../core/i18n';
 import {
-  JALALI_MONTHS_EN, JALALI_MONTHS_FA, WEEKDAYS_EN, WEEKDAYS_FA,
-  isoToJalali, jalaliMonthLength, jalaliToIso, occasionsOn, todayJalali, toGregorian,
+  JALALI_MONTHS_EN, JALALI_MONTHS_FA, WEEKDAYS_EN, WEEKDAYS_SHORT_FA,
+  gregorianToIso, isoToJalali, jalaliMonthLength, jalaliToIso, occasionsOn,
+  todayGregorian, todayJalali, toGregorian,
 } from '../core/jalali';
 import { Icon } from './icon';
 
@@ -86,7 +87,7 @@ const GREG_MONTHS_EN = ['January', 'February', 'March', 'April', 'May', 'June',
       font-family:"Vazirmatn Variable",Vazirmatn,system-ui,-apple-system,"Segoe UI",sans-serif}
     .dp-wrap{position:relative}
     .dp-btn{display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;text-align:start;width:100%}
-    .dp-pop{position:absolute;z-index:80;top:calc(100% + 6px);inset-inline-start:0;width:min(320px,86vw);
+    .dp-pop{position:absolute;z-index:80;top:calc(100% + 6px);inset-inline-start:0;width:min(320px,calc(100vw - 24px));max-width:calc(100vw - 24px);
       padding:14px;border-radius:18px;background:var(--surface-solid);box-shadow:0 24px 60px rgba(15,18,40,.28)}
     .dp-head{display:flex;align-items:center;gap:6px;margin-bottom:10px}
     .dp-sel{flex:1;min-width:0;padding:7px 8px}
@@ -103,6 +104,9 @@ const GREG_MONTHS_EN = ['January', 'February', 'March', 'April', 'May', 'June',
     .dp-day.holiday{color:#E5484D;font-weight:700}
     .dp-day.selected.holiday{color:#fff}
     .dp-foot{display:flex;gap:8px;justify-content:space-between;margin-top:10px}
+    @media (max-width:700px){
+      .dp-pop{position:fixed;top:50%;transform:translateY(-50%);inset-inline:12px;width:auto;max-width:none;max-height:90dvh;overflow:auto}
+    }
   `],
 })
 export class DatePicker {
@@ -122,11 +126,11 @@ export class DatePicker {
   months(): string[] { return this.fa ? JALALI_MONTHS_FA : GREG_MONTHS_EN; }
   weekdays(): string[] {
     return this.fa
-      ? WEEKDAYS_FA.map((d) => d.slice(0, 2))
+      ? WEEKDAYS_SHORT_FA
       : ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
   }
   years(): number[] {
-    const base = this.fa ? todayJalali().jy : new Date().getFullYear();
+    const base = this.fa ? todayJalali().jy : todayGregorian().gy;
     return Array.from({ length: 41 }, (_, i) => base - 20 + i);
   }
 
@@ -141,8 +145,10 @@ export class DatePicker {
         const j = isoToJalali(this.value) ?? todayJalali();
         this.viewYear.set(j.jy); this.viewMonth.set(j.jm);
       } else {
-        const d = this.value ? new Date(`${this.value}T00:00:00`) : new Date();
-        this.viewYear.set(d.getFullYear()); this.viewMonth.set(d.getMonth() + 1);
+        const t = todayGregorian();
+        const [vy, vm] = this.value
+          ? this.value.split('-').map(Number) : [t.gy, t.gm];
+        this.viewYear.set(vy); this.viewMonth.set(vm);
       }
     }
     this.open.set(!this.open());
@@ -180,18 +186,17 @@ export class DatePicker {
   }
 
   isToday(day: number): boolean {
-    const now = new Date();
-    const iso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    return this.cellIso(day) === iso;
+    const t = todayGregorian(); // Tehran today, not the browser's
+    return this.cellIso(day) === gregorianToIso(t.gy, t.gm, t.gd);
   }
   isSelected(day: number): boolean { return this.cellIso(day) === this.value; }
   isHoliday(day: number): boolean {
     if (!this.fa) return false;
-    return occasionsOn(this.viewMonth(), day).some((o) => o.holiday);
+    return occasionsOn(this.viewYear(), this.viewMonth(), day).some((o) => o.holiday);
   }
   occasionTitle(day: number): string {
     if (!this.fa) return '';
-    return occasionsOn(this.viewMonth(), day).map((o) => o.fa).join('، ');
+    return occasionsOn(this.viewYear(), this.viewMonth(), day).map((o) => o.fa).join('، ');
   }
 
   pick(day: number): void {
@@ -200,8 +205,8 @@ export class DatePicker {
     this.open.set(false);
   }
   goToday(): void {
-    const now = new Date();
-    this.value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const t = todayGregorian(); // Tehran today, not the browser's
+    this.value = gregorianToIso(t.gy, t.gm, t.gd);
     this.valueChange.emit(this.value);
     this.open.set(false);
   }

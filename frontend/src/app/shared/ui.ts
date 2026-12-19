@@ -1,8 +1,23 @@
 import {
-  Component, ElementRef, EventEmitter, Input, OnChanges, OnDestroy, Output, ViewChild, inject,
+  Component, EventEmitter, Input, OnChanges, Output, inject,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import * as echarts from 'echarts';
+// Apache ECharts (tree-shaken core) through the ngx-echarts Angular
+// directive: only the chart/component types FlowDS actually draws are
+// bundled, instead of the whole ECharts library.
+import * as echarts from 'echarts/core';
+import { BarChart, LineChart } from 'echarts/charts';
+import {
+  DataZoomComponent, GridComponent, LegendComponent, MarkLineComponent,
+  ToolboxComponent, TooltipComponent,
+} from 'echarts/components';
+import { CanvasRenderer } from 'echarts/renderers';
+import { NgxEchartsDirective, provideEchartsCore } from 'ngx-echarts';
+
+echarts.use([
+  BarChart, LineChart, DataZoomComponent, GridComponent, LegendComponent,
+  MarkLineComponent, ToolboxComponent, TooltipComponent, CanvasRenderer,
+]);
 import { I18n, latinDigits } from '../core/i18n';
 import { Icon } from './icon';
 
@@ -39,6 +54,12 @@ import { Icon } from './icon';
     .dialog-head .icon-btn{width:36px;height:36px;min-height:36px;border-radius:50%;background:var(--surface-2)}
     .dialog-head h2{margin:0;font-size:19px;font-weight:700}
     .dialog-body{padding:14px 24px 24px;overflow-y:auto;min-width:0}
+    @media(max-width:700px){
+      .backdrop{padding:10px}
+      .dialog{width:calc(100vw - 20px);max-height:92dvh}
+      .dialog-head{padding:16px 16px 4px}
+      .dialog-body{padding:12px 16px 18px}
+    }
   `],
 })
 export class Modal {
@@ -95,27 +116,55 @@ export function formatTrafficBytes(value: number): string {
   return `${num(amount)} ${names[idx]}`;
 }
 
+export interface ChartToolTitles { save: string; restore: string; average: string }
+
 export function buildChartOption(
   labels: string[], series: { name: string; data: number[] }[], kind: ChartKind, dark: boolean,
-): echarts.EChartsOption {
+  tools: ChartToolTitles = { save: 'ذخیره تصویر', restore: 'بازنشانی', average: 'میانگین' },
+): echarts.EChartsCoreOption {
   const colors = ['#6D5DF6', '#0EA5E9', '#16A34A', '#F59E0B', '#E11D48', '#14B8A6', '#A855F7', '#F97316'];
   return {
     color: colors,
     animationDuration: 700,
+    // In-place updates must not replay the draw animation (page flicker).
+    animationDurationUpdate: 0,
     tooltip: {
-      trigger: 'axis', axisPointer: { type: 'line' },
-      valueFormatter: (v) => formatTrafficBytes(typeof v === 'number' ? v : Number(v)),
+      trigger: 'axis', axisPointer: { type: 'cross', label: { formatter: (p: { value: unknown }) => String(p.value) } },
+      valueFormatter: (v: unknown) => '\u2066' + formatTrafficBytes(typeof v === 'number' ? v : Number(v)) + '\u2069',
     },
-    legend: { top: 0, textStyle: { color: dark ? '#A6AAC2' : '#666B85' } },
-    grid: { left: 8, right: 16, top: 42, bottom: 8, containLabel: true },
+    legend: { top: 0, left: 0, type: 'scroll', textStyle: { color: dark ? '#A6AAC2' : '#666B85' } },
+    // Grafana-style exploration: toolbox (save image / restore) and
+    // inside + slider data-zoom under the plot.
+    toolbox: {
+      right: 0, top: 0, itemSize: 15,
+      iconStyle: { borderColor: dark ? '#A6AAC2' : '#666B85' },
+      emphasis: { iconStyle: { borderColor: '#6D5DF6' } },
+      feature: {
+        saveAsImage: { title: tools.save, pixelRatio: 2 },
+        restore: { title: tools.restore },
+      },
+    },
+    dataZoom: [
+      { type: 'inside', throttle: 50 },
+      {
+        type: 'slider', height: 18, bottom: 0, borderColor: 'transparent',
+        backgroundColor: dark ? 'rgba(255,255,255,.05)' : 'rgba(25,27,46,.05)',
+        fillerColor: 'rgba(109,93,246,.18)',
+        handleStyle: { color: '#6D5DF6' },
+        textStyle: { color: dark ? '#A6AAC2' : '#666B85' },
+      },
+    ],
+    grid: { left: 8, right: 28, top: 42, bottom: 40, containLabel: true },
     xAxis: {
-      type: 'category', data: labels, boundaryGap: kind === 'bar',
-      axisLabel: { color: dark ? '#A6AAC2' : '#666B85' },
+      type: 'category', data: labels,
+      // Keep the first/last point (often today's spike) off the grid edge.
+      boundaryGap: true,
+      axisLabel: { color: dark ? '#A6AAC2' : '#666B85', hideOverlap: true, margin: 12 },
       axisLine: { lineStyle: { color: dark ? 'rgba(255,255,255,.16)' : 'rgba(25,27,46,.16)' } },
     },
     yAxis: {
-      type: 'value',
-      axisLabel: { color: dark ? '#A6AAC2' : '#666B85', formatter: (v: number) => formatTrafficBytes(v) },
+      type: 'value', min: 0,
+      axisLabel: { color: dark ? '#A6AAC2' : '#666B85', formatter: (v: number) => '\u2066' + formatTrafficBytes(v) + '\u2069' },
       splitLine: { lineStyle: { color: dark ? 'rgba(255,255,255,.08)' : 'rgba(25,27,46,.08)' } },
     },
     series: series.map((s, i) => ({
@@ -134,6 +183,17 @@ export function buildChartOption(
         ]),
       } : undefined,
       emphasis: { focus: 'series' as const },
+      // Dashed average line per series, like Grafana's mean overlay.
+      markLine: kind === 'bar' ? undefined : {
+        silent: true, symbol: 'none',
+        lineStyle: { type: 'dashed' as const, width: 1.5, color: colors[i % colors.length] },
+        label: {
+          formatter: (p: { value?: unknown }) =>
+            `${tools.average}: \u2066${formatTrafficBytes(Number(p.value ?? 0))}\u2069`,
+          color: colors[i % colors.length], fontWeight: 700 as const,
+        },
+        data: [{ type: 'average' as const, name: tools.average }],
+      },
     })),
   };
 }
@@ -141,27 +201,41 @@ export function buildChartOption(
 @Component({
   selector: 'app-chart',
   standalone: true,
-  template: '<div #host class="chart-box" role="img" [attr.aria-label]="label"></div>',
+  imports: [NgxEchartsDirective],
+  providers: [provideEchartsCore({ echarts })],
+  template: `
+    <div class="chart-wrap">
+      <div echarts [options]="option" [autoResize]="true"
+           class="chart-box" role="img" [attr.aria-label]="label"></div>
+      @if (isEmpty()) {
+        <div class="chart-empty">{{ i18n.t('داده‌ای برای نمایش نمودار نیست.', 'No data to display in the chart.') }}</div>
+      }
+    </div>`,
+  styles: [`
+    .chart-wrap{position:relative;min-width:0}
+    .chart-empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;
+      color:var(--muted);font-weight:700;padding:20px;pointer-events:none}
+  `],
 })
-export class Chart implements OnChanges, OnDestroy {
+export class Chart implements OnChanges {
   @Input() labels: string[] = [];
   @Input() series: { name: string; data: number[] }[] = [];
   @Input() kind: ChartKind = 'area';
   @Input() label = '';
-  @ViewChild('host', { static: true }) host!: ElementRef<HTMLDivElement>;
-  private i18n = inject(I18n);
-  private chart: echarts.ECharts | null = null;
-  private observer: ResizeObserver | null = null;
+  i18n = inject(I18n);
+  option: echarts.EChartsCoreOption = {};
+  private rendered = false;
+
+  /** No points at all, or every point is zero: say so instead of showing
+   *  a bare axis that looks like a broken graph. */
+  isEmpty(): boolean {
+    return !this.series.length
+      || this.series.every((s) => !s.data.length || s.data.every((v) => !v));
+  }
 
   ngOnChanges(): void { this.render(); }
 
   private render(): void {
-    if (!this.host) return;
-    if (!this.chart) {
-      this.chart = echarts.init(this.host.nativeElement);
-      this.observer = new ResizeObserver(() => this.chart?.resize());
-      this.observer.observe(this.host.nativeElement);
-    }
     const dark = document.documentElement.dataset['mode'] === 'dark';
     const localized = this.series.map((s) => ({
       ...s,
@@ -173,12 +247,17 @@ export class Chart implements OnChanges, OnDestroy {
     }));
     const labels = this.labels.map((l) =>
       /^\d{4}-\d{2}-\d{2}/.test(l) ? this.i18n.date(l.slice(0, 10), false) : l);
-    this.chart.setOption(buildChartOption(labels, localized, this.kind, dark), true);
-  }
-
-  ngOnDestroy(): void {
-    this.observer?.disconnect();
-    this.chart?.dispose();
+    const option = buildChartOption(labels, localized, this.kind, dark, {
+      save: this.i18n.t('ذخیره تصویر', 'Save image'),
+      restore: this.i18n.t('بازنشانی', 'Restore'),
+      average: this.i18n.t('میانگین', 'Average'),
+    });
+    // Animate only the first draw; live updates replace data in place
+    // with no animation, no resize and no layout shift. ngx-echarts
+    // owns init/resize/dispose and applies [options] in place.
+    if (this.rendered) option.animation = false;
+    this.option = option;
+    this.rendered = true;
   }
 }
 

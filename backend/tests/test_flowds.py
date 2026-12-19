@@ -8,8 +8,9 @@ from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from core.crypto import encrypt
-from core.models import (ApiKey, ApiRole, Customer, Device, DeviceOperations, Monitor, Service,
-                         Shell, StaffProfile, StaffRole, TrafficPurchase)
+from core.models import (ApiKey, ApiRole, Customer, Device, DeviceOperations, Execution,
+                         LogEntry, Monitor, Service, Shell, StaffProfile, StaffRole,
+                         SystemSettings, TrafficAlert, TrafficPurchase, TrafficSample)
 from core import sshutil
 from core.shellrules import render_shell, validate_shell
 from core.sshutil import parse_show_version
@@ -647,6 +648,31 @@ class FlowDSTests(TestCase):
         service = self.make_service(monthly_traffic_bytes=3 * gib, used_bytes=gib)
         self.assertEqual(service.percent_used, 100.0 / 3)
 
+    def test_charts_plot_collected_usage_without_date_lookup(self):
+        # Regression: charts were empty on MySQL because __date lookups
+        # compile to CONVERT_TZ (NULL without tz tables). Samples are
+        # cumulative month totals; many collects must not multiply usage.
+        gib = 1024 ** 3
+        used = int(7.7 * gib)
+        service = self.make_service(monthly_traffic_bytes=8 * gib, used_bytes=used)
+        for _ in range(5):
+            TrafficSample.objects.create(service=service, download_bytes=used,
+                                         total_bytes=used)
+        for kind in ("total", "daily", "monitor"):
+            r = self.client.get(f"/api/v1/stats/charts/?kind={kind}&range=30d")
+            self.assertEqual(r.status_code, 200, kind)
+            data = r.data["series"][0]["data"]
+            self.assertEqual(data[-1], used, kind)
+            self.assertEqual(max(data), used, kind)
+        r = self.client.get("/api/v1/dashboard/")
+        self.assertEqual(r.data["charts"]["total"]["series"][0]["data"][-1], used)
+        r = self.client.get("/api/v1/stats/cards/")
+        self.assertEqual(r.data["top_daily"]["bytes"], used)
+        # No samples at all: current used_bytes still plots on today.
+        TrafficSample.objects.all().delete()
+        r = self.client.get("/api/v1/stats/charts/?kind=total&range=30d")
+        self.assertEqual(r.data["series"][0]["data"][-1], used)
+
     def test_settings_secrets_write_only(self):
         r = self.client.patch("/api/v1/settings/", {"sms_provider": "ippanel",
                                                     "sms_api_key": "topsecret"}, format="json")
@@ -894,7 +920,7 @@ class FlowDSTests(TestCase):
             settings.CELERY_BEAT_SCHEDULE["collect-due-monitors"]["schedule"], 1.0)
         # every interval value the admin can set is honoured exactly:
         # due at precisely that many minutes, not one second before
-        for minutes in (1, 3, 7, 15, 60):
+        for minutes in (1, 2, 3, 5, 7, 10, 15, 60, 1440):
             self.monitor.collect_interval_minutes = minutes
             self.monitor.last_collected_at = (
                 timezone.now() - timedelta(minutes=minutes, seconds=-1))
@@ -1000,6 +1026,46 @@ class FlowDSTests(TestCase):
             "core.tasks.collect_due_monitors"]["queue"], "scheduler")
         self.assertEqual(settings.CELERY_TASK_ROUTES[
             "core.tasks.collect_monitor_task"]["queue"], "collect")
+        # the scheduler queue carries ONLY the 1-second dispatch tick:
+        # alert evaluation / monthly reset (SSH/SMTP) starved that tick
+        # when they shared its single thread, slipping every interval
+        scheduler_tasks = [name for name, route
+                           in settings.CELERY_TASK_ROUTES.items()
+                           if route["queue"] == "scheduler"]
+        self.assertEqual(scheduler_tasks, ["core.tasks.collect_due_monitors"])
+        self.assertEqual(settings.CELERY_TASK_ROUTES[
+            "core.tasks.evaluate_alerts"]["queue"], "alerts")
+        self.assertEqual(settings.CELERY_TASK_ROUTES[
+            "core.tasks.monthly_reset"]["queue"], "alerts")
+        # prefetch 1: no worker reserves tasks it is not running, which
+        # bypassed queue priority and let ticks expire unseen
+        self.assertEqual(settings.CELERY_WORKER_PREFETCH_MULTIPLIER, 1)
+        # every task is time-bounded so a hung SSH/SMTP/NfSen call can
+        # never pin a worker thread (the dispatch tick above all)
+        for task in (tasks.collect_due_monitors, tasks.collect_monitor_task,
+                     tasks.evaluate_alerts, tasks.monthly_reset):
+            self.assertIsNotNone(task.soft_time_limit, task.name)
+            self.assertIsNotNone(task.time_limit, task.name)
+            self.assertLess(task.soft_time_limit, task.time_limit, task.name)
+        self.assertLessEqual(tasks.collect_due_monitors.time_limit, 15)
+        self.assertGreater(settings.CELERY_TASK_SOFT_TIME_LIMIT, 0)
+        self.assertLess(settings.CELERY_TASK_SOFT_TIME_LIMIT,
+                        settings.CELERY_TASK_TIME_LIMIT)
+        # SMTP is bounded too (a dead mail server hung alert rounds).
+        # Read the project settings module: the test runner replaces
+        # settings.MAILERS with the locmem backend, dropping OPTIONS.
+        from config import settings as project_settings
+
+        self.assertEqual(
+            project_settings.MAILERS["default"]["OPTIONS"]["timeout"], 15)
+        # priorities: dispatch tick outranks collections (0 = highest)
+        self.assertEqual(settings.CELERY_TASK_ROUTES[
+            "core.tasks.collect_due_monitors"]["priority"], 0)
+        self.assertGreater(settings.CELERY_TASK_ROUTES[
+            "core.tasks.collect_monitor_task"]["priority"], 0)
+        self.assertEqual(
+            settings.CELERY_BROKER_TRANSPORT_OPTIONS["queue_order_strategy"],
+            "priority")
         # tick lands 0.9s after the exact due time: anchor is the due time
         # itself, so the next cycle is due exactly one interval later
         self.monitor.collect_interval_minutes = 3
@@ -1012,6 +1078,32 @@ class FlowDSTests(TestCase):
         self.assertEqual(self.monitor.last_collected_at, last + timedelta(minutes=3))
         self.assertEqual(delay.call_args[0][1],
                          (last + timedelta(minutes=3)).isoformat())
+
+    def test_collect_dispatch_failure_rolls_back_claim(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from core import tasks
+
+        # Broker hiccup while dispatching: the claim is undone so the
+        # next 1-second tick retries, instead of the monitor silently
+        # losing a whole interval (whatever interval the admin set).
+        self.monitor.collect_interval_minutes = 3
+        last = timezone.now() - timedelta(minutes=3)
+        self.monitor.last_collected_at = last
+        self.monitor.save()
+        with patch.object(tasks.collect_monitor_task, "delay",
+                          side_effect=RuntimeError("broker down")):
+            self.assertEqual(tasks.collect_due_monitors()["due"], [])
+        self.monitor.refresh_from_db()
+        self.assertEqual(self.monitor.last_collected_at, last)
+        # next tick, broker back: dispatched at the exact due anchor
+        with patch.object(tasks.collect_monitor_task, "delay") as delay:
+            self.assertEqual(
+                tasks.collect_due_monitors()["due"], [self.monitor.id])
+        delay.assert_called_once_with(
+            self.monitor.id, (last + timedelta(minutes=3)).isoformat())
 
     def test_customer_name_english_capitalised(self):
         from core.names import normalize_customer_name
@@ -1032,3 +1124,436 @@ class FlowDSTests(TestCase):
                              {"full_name": "علی رضایی"}, format="json")
         self.assertEqual(r.data["full_name"], "Ali Rezaei")
         self.assertFalse(Customer.objects.filter(full_name="Ali Rezaei").exists())
+
+
+@override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
+class AuditFixTests(TestCase):
+    """Regression tests for the 2026-12-19 backend audit fixes."""
+
+    def setUp(self):
+        cache.clear()
+        self.admin = User.objects.create_superuser("admin", "a@example.com", "password123")
+        self.client = APIClient()
+        self.client.force_authenticate(self.admin)
+        self.device = Device.objects.create(name="core1", ip="10.0.0.1", username="u",
+                                            password_enc=encrypt("secret"))
+        self.monitor = Monitor.objects.create(device_name="Cisco7606", nfsen_ip="10.0.0.2",
+                                              api_key_enc=encrypt("k"))
+        self.customer = Customer.objects.create(customer_code="C1", full_name="Ali",
+                                                email="ali@example.com", phone="09120000000")
+
+    def make_service(self, **kw):
+        defaults = dict(service_code="S1", server_name="srv-1",
+                        ip_addresses="192.168.1.1/24", interface_type="Port-channel",
+                        interface_name="2.1351", bandwidth_mbps=100,
+                        monthly_traffic_bytes=1000, traffic_calc="both",
+                        device=self.device, monitor=self.monitor, customer=self.customer)
+        defaults.update(kw)
+        return Service.objects.create(**defaults)
+
+    def staff_client(self, permissions):
+        role = StaffRole.objects.create(name="r-" + permissions[0], permissions=permissions)
+        user = User.objects.create_user("staffx", password="password123")
+        profile, _ = StaffProfile.objects.get_or_create(user=user)
+        profile.roles.add(role)
+        c = APIClient()
+        c.force_authenticate(user)
+        return c, user
+
+    # 1) staff privilege escalation + last superuser
+    def test_staff_cannot_escalate(self):
+        c, user = self.staff_client(["staff.create", "staff.edit", "staff_roles.create",
+                                     "staff_roles.edit", "staff.delete"])
+        r = c.post("/api/v1/staff/", {"username": "evil", "password": "password123",
+                                      "is_superuser": True}, format="json")
+        self.assertEqual(r.status_code, 400, r.data)
+        powerful = StaffRole.objects.create(name="powerful", permissions=["settings.edit"])
+        r = c.patch(f"/api/v1/staff/{user.id}/", {"roles": [powerful.id]}, format="json")
+        self.assertEqual(r.status_code, 400, r.data)
+        r = c.post("/api/v1/staff-roles/", {"name": "all", "permissions": ["settings.edit"]},
+                   format="json")
+        self.assertEqual(r.status_code, 400, r.data)
+        r = c.delete(f"/api/v1/staff/{self.admin.id}/",
+                     {"confirm_username": "admin"}, format="json")
+        self.assertEqual(r.status_code, 403, r.data)
+        self.assertTrue(User.objects.filter(pk=self.admin.pk).exists())
+
+    def test_last_superuser_protected(self):
+        r = self.client.delete(f"/api/v1/staff/{self.admin.id}/",
+                               {"confirm_username": "admin"}, format="json")
+        self.assertEqual(r.status_code, 409, r.data)
+        r = self.client.patch(f"/api/v1/staff/{self.admin.id}/",
+                              {"is_superuser": False}, format="json")
+        self.assertEqual(r.status_code, 400, r.data)
+        r = self.client.patch(f"/api/v1/staff/{self.admin.id}/",
+                              {"is_active": False}, format="json")
+        self.assertEqual(r.status_code, 400, r.data)
+        self.admin.refresh_from_db()
+        self.assertTrue(self.admin.is_superuser and self.admin.is_active)
+
+    # 2) Cisco command injection via service IPs / shell variables
+    def test_service_ip_injection_rejected(self):
+        for bad in ("192.168.1.1/24\nreload", "192.168.1.1; reload", "999.1.1.1",
+                    "192.168.1.1/33", "reload"):
+            r = self.client.post("/api/v1/services/", {
+                "service_code": "Sx", "server_name": "srv-x", "ip_addresses": bad,
+                "interface_type": "Port-channel", "interface_name": "2.1",
+                "bandwidth_mbps": 100, "monthly_traffic_bytes": 1000,
+                "device": self.device.id, "monitor": self.monitor.id}, format="json")
+            self.assertEqual(r.status_code, 400, (bad, r.data))
+            self.assertIn("ip_addresses", r.data["fields"])
+        service = self.make_service()
+        service.server_name = "srv\nreload"
+        lines = render_shell("interface %interface_name%\ndescription %description%",
+                             service=service)
+        self.assertEqual(len(lines), 2)
+        self.assertNotIn("reload", [ln.strip() for ln in lines])
+
+    # 3) terminal `do reload` bypass
+    def test_terminal_do_reload_blocked(self):
+        from core.shellrules import terminal_blocked
+        for bad in ("do reload", "do rel", "do  reload in 5", "show ver; do reload",
+                    "reload", "rel"):
+            self.assertTrue(terminal_blocked(bad), bad)
+        for good in ("show version", "show running-config | include reload",
+                     "do show version"):
+            self.assertFalse(terminal_blocked(good), good)
+        r = self.client.post(f"/api/v1/devices/{self.device.id}/terminal/",
+                             {"command": "do reload"}, format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertTrue(r.data["blocked"])
+
+    # 4) Google login: empty / unverified email
+    def test_google_empty_or_unverified_email_rejected(self):
+        import io
+        import json as jsonlib
+        settings = SystemSettings.load()
+        settings.google_login_enabled = True
+        settings.google_client_id = "client-1"
+        settings.save()
+        profile, _ = StaffProfile.objects.get_or_create(user=self.admin)
+        profile.google_email = ""
+        profile.save()
+
+        def fake_urlopen(payload):
+            class Resp(io.BytesIO):
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *a):
+                    return False
+            return lambda *a, **k: Resp(jsonlib.dumps(payload).encode())
+
+        base = {"aud": "client-1", "iss": "https://accounts.google.com"}
+        for payload in ({**base, "email": "", "email_verified": "true"},
+                        {**base, "email": "a@example.com", "email_verified": "false"},
+                        {**base, "email": "a@example.com"}):
+            with patch("core.views_auth.urllib.request.urlopen", fake_urlopen(payload)):
+                r = APIClient().post("/api/v1/auth/login/google/",
+                                     {"credential": "x"}, format="json")
+            self.assertEqual(r.status_code, 401, payload)
+        with patch("core.views_auth.urllib.request.urlopen",
+                   fake_urlopen({**base, "email": "a@example.com",
+                                 "email_verified": "true"})):
+            r = APIClient().post("/api/v1/auth/login/google/",
+                                 {"credential": "x"}, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+
+    # 5) TOTP secret replacement requires proof; pending until enable
+    def test_totp_replace_requires_current_code(self):
+        secret = pyotp.random_base32()
+        profile, _ = StaffProfile.objects.get_or_create(user=self.admin)
+        profile.totp_secret_enc = encrypt(secret)
+        profile.totp_enabled = True
+        profile.save()
+        r = self.client.post("/api/v1/auth/me/2fa/setup/", {}, format="json")
+        self.assertEqual(r.status_code, 400, r.data)
+        profile.refresh_from_db()
+        from core.crypto import decrypt
+        self.assertEqual(decrypt(profile.totp_secret_enc), secret)
+        r = self.client.post("/api/v1/auth/me/2fa/setup/",
+                             {"current_code": pyotp.TOTP(secret).now()}, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        new_secret = r.data["secret"]
+        profile.refresh_from_db()
+        self.assertEqual(decrypt(profile.totp_secret_enc), secret)  # still pending
+        r = self.client.post("/api/v1/auth/me/2fa/enable/",
+                             {"code": pyotp.TOTP(new_secret).now()}, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        profile.refresh_from_db()
+        self.assertEqual(decrypt(profile.totp_secret_enc), new_secret)
+        self.assertTrue(profile.totp_enabled)
+
+    # 6) OTP / 2FA attempt caps
+    def test_otp_attempt_cap(self):
+        from core.common import check_otp, make_otp
+        code = make_otp("0912", "phone_login")
+        for _ in range(5):
+            self.assertFalse(check_otp("0912", "phone_login", "000000"
+                                       if code != "000000" else "111111"))
+        self.assertFalse(check_otp("0912", "phone_login", code))  # burned
+
+    def test_2fa_challenge_attempt_cap(self):
+        secret = pyotp.random_base32()
+        profile, _ = StaffProfile.objects.get_or_create(user=self.admin)
+        profile.totp_secret_enc = encrypt(secret)
+        profile.totp_enabled = True
+        profile.save()
+        c = APIClient()
+        r = c.post("/api/v1/auth/login/", {"username": "admin",
+                                           "password": "password123"}, format="json")
+        challenge = r.data["challenge"]
+        good = pyotp.TOTP(secret).now()
+        bad = "000000" if good != "000000" else "111111"
+        for _ in range(5):
+            r = c.post("/api/v1/auth/login/2fa/",
+                       {"challenge": challenge, "code": bad}, format="json")
+            self.assertEqual(r.status_code, 401)
+        r = c.post("/api/v1/auth/login/2fa/",
+                   {"challenge": challenge, "code": good}, format="json")
+        self.assertEqual(r.status_code, 400)  # challenge burned
+
+    # 7) service status follows shell result only
+    def test_status_unchanged_when_shell_fails(self):
+        from core.common import control_service, restore_service
+        shell = Shell.objects.create(device=self.device, name="limit",
+                                     body="interface %interface_name%\nshutdown")
+        unlimit = Shell.objects.create(device=self.device, name="unlimit",
+                                       body="interface %interface_name%\nno shutdown")
+        DeviceOperations.objects.create(device=self.device, limit_shell=shell,
+                                        unlimit_shell=unlimit)
+        service = self.make_service()
+        with patch("core.common.sshutil.run_commands",
+                   return_value=(False, "err", "device error")):
+            execution = control_service(service, "limit")
+        self.assertEqual(execution.status, "failed")
+        service.refresh_from_db()
+        self.assertEqual(service.status, "active")
+        service.status = "limited"
+        service.save(update_fields=["status"])
+        with patch("core.common.sshutil.run_commands",
+                   return_value=(False, "err", "device error")):
+            restore_service(service)
+        service.refresh_from_db()
+        self.assertEqual(service.status, "limited")
+        with patch("core.common.sshutil.run_commands", return_value=(True, "ok", "")):
+            restore_service(service)
+        service.refresh_from_db()
+        self.assertEqual(service.status, "active")
+
+    def test_alert_shell_failure_retries(self):
+        from core import tasks
+        from core.models import AlertFiring
+        shell = Shell.objects.create(device=self.device, name="limit",
+                                     body="interface %interface_name%\nshutdown")
+        DeviceOperations.objects.create(device=self.device, limit_shell=shell)
+        service = self.make_service(monthly_traffic_bytes=1000, used_bytes=600)
+        TrafficAlert.objects.create(percent=50, action="limit", device_operation=True)
+        with patch("core.common.sshutil.run_commands",
+                   return_value=(False, "err", "device error")):
+            tasks.evaluate_alerts_now()
+        service.refresh_from_db()
+        self.assertEqual(service.status, "active")
+        self.assertEqual(AlertFiring.objects.count(), 0)  # will retry
+        with patch("core.common.sshutil.run_commands", return_value=(True, "ok", "")):
+            tasks.evaluate_alerts_now()
+        service.refresh_from_db()
+        self.assertEqual(service.status, "limited")
+
+    # 8) monitor edit re-tests connection; interval validated
+    @patch("core.views_main.nfsen.test_monitor")
+    def test_monitor_update_tests_connection(self, mock_test):
+        mock_test.return_value = (False, {"nfsen_ip": ["bad"]}, "bad")
+        r = self.client.patch(f"/api/v1/monitors/{self.monitor.id}/",
+                              {"nfsen_ip": "10.9.9.9"}, format="json")
+        self.assertEqual(r.status_code, 400, r.data)
+        self.monitor.refresh_from_db()
+        self.assertEqual(self.monitor.nfsen_ip, "10.0.0.2")  # nothing saved
+        r = self.client.patch(f"/api/v1/monitors/{self.monitor.id}/",
+                              {"collect_interval_minutes": 0}, format="json")
+        self.assertEqual(r.status_code, 400, r.data)
+        mock_test.reset_mock()
+        r = self.client.patch(f"/api/v1/monitors/{self.monitor.id}/",
+                              {"collect_interval_minutes": 7}, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        mock_test.assert_not_called()  # interval-only edit needs no test
+        self.monitor.refresh_from_db()
+        self.assertEqual(self.monitor.collect_interval_minutes, 7)
+
+    # 9) service status read-only; monthly traffic non-negative
+    def test_service_status_read_only_and_monthly_non_negative(self):
+        service = self.make_service()
+        r = self.client.patch(f"/api/v1/services/{service.id}/",
+                              {"status": "blocked"}, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(r.data["status"], "active")
+        service.refresh_from_db()
+        self.assertEqual(service.status, "active")
+        r = self.client.patch(f"/api/v1/services/{service.id}/",
+                              {"monthly_traffic_bytes": -5}, format="json")
+        self.assertEqual(r.status_code, 400, r.data)
+
+    # 10) deleting a device/monitor with services -> 409, not 500
+    def test_delete_dependent_device_monitor_409(self):
+        self.make_service()
+        r = self.client.delete(f"/api/v1/devices/{self.device.id}/",
+                               {"confirm_name": "core1"}, format="json")
+        self.assertEqual(r.status_code, 409, r.data)
+        r = self.client.delete(f"/api/v1/monitors/{self.monitor.id}/",
+                               {"confirm_name": "Cisco7606"}, format="json")
+        self.assertEqual(r.status_code, 409, r.data)
+
+    # 11) Execution.error is persisted
+    def test_execution_error_persisted(self):
+        from core.common import run_shell_execution
+        shell = Shell.objects.create(device=self.device, name="limit",
+                                     body="interface %interface_name%\nshutdown")
+        service = self.make_service()
+        with patch("core.common.sshutil.run_commands",
+                   return_value=(False, "some log\n", "Cannot apply policy")):
+            execution = run_shell_execution(self.device, shell, "limit", service=service)
+        execution.refresh_from_db()
+        self.assertEqual(execution.error, "Cannot apply policy")
+        self.assertEqual(Execution.objects.get(pk=execution.pk).error,
+                         "Cannot apply policy")
+
+    # 12) stats follow traffic_calc
+    def test_stats_follow_traffic_calc(self):
+        service = self.make_service(traffic_calc="download", used_bytes=40)
+        TrafficSample.objects.create(service=service, upload_bytes=100,
+                                     download_bytes=40, total_bytes=140)
+        r = self.client.get("/api/v1/stats/charts/?kind=daily&range=7d")
+        self.assertEqual(r.data["series"][0]["data"][-1], 40)
+        r = self.client.get("/api/v1/stats/cards/")
+        self.assertEqual(r.data["top_daily"]["bytes"], 40)
+
+    # __date regression: date filters use aware bounds (MySQL-safe)
+    def test_date_filters_use_local_day_bounds(self):
+        from datetime import datetime
+        from django.utils import timezone
+        tz = timezone.get_current_timezone()
+        # 00:30 Tehran on Jan 15 is still Jan 14 in UTC: a __date filter
+        # (CONVERT_TZ on MySQL) would miss/misplace it.
+        moment = timezone.make_aware(datetime(2026, 1, 15, 0, 30), tz)
+        entry = LogEntry.objects.create(kind="admin", actor="admin", action="x")
+        LogEntry.objects.filter(pk=entry.pk).update(created_at=moment)
+        Customer.objects.filter(pk=self.customer.pk).update(created_at=moment)
+        service = self.make_service()
+        purchase = TrafficPurchase.objects.create(service=service, bytes=10)
+        TrafficPurchase.objects.filter(pk=purchase.pk).update(created_at=moment)
+
+        r = self.client.get("/api/v1/logs/admin/?date_from=2026-01-15&date_to=2026-01-15")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(len(r.data["results"]), 1)
+        r = self.client.get("/api/v1/logs/admin/?date_from=2026-01-14&date_to=2026-01-14")
+        self.assertEqual(len(r.data["results"]), 0)
+        r = self.client.get("/api/v1/logs/admin/?date_from=not-a-date")
+        self.assertEqual(r.status_code, 400, r.data)
+
+        r = self.client.get("/api/v1/reports/customers/?format=txt&lang=en"
+                            "&date_from=2026-01-15&date_to=2026-01-15")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn(b"C1", r.content)
+        r = self.client.get("/api/v1/reports/customers/?format=txt&lang=en"
+                            "&date_from=2026-01-16&date_to=2026-01-16")
+        self.assertNotIn(b"C1", r.content)
+        r = self.client.get("/api/v1/reports/services/?format=txt&lang=en"
+                            "&date_from=2026-01-15&date_to=2026-01-15")
+        self.assertEqual(r.status_code, 200)
+
+        r = self.client.get("/api/v1/traffic-purchases/"
+                            "?date_from=2026-01-15&date_to=2026-01-15")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(len(r.data["results"]), 1)
+        r = self.client.get("/api/v1/traffic-purchases/?date_from=bogus")
+        self.assertEqual(r.status_code, 400, r.data)
+
+    def test_worker_units_and_installer_live_verification(self):
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[2]
+        # One worker per queue, prefetch 1, distinct Celery hostnames:
+        # scheduler = dispatch tick only, alerts = SSH/SMTP work.
+        units = {
+            "flowds-celery": ("-Q collect", "--hostname=collect@%%h"),
+            "flowds-scheduler": ("-Q scheduler", "--hostname=scheduler@%%h"),
+            "flowds-alerts": ("-Q alerts", "--hostname=alerts@%%h"),
+        }
+        for unit, needles in units.items():
+            text = (root / "deploy" / "systemd" / f"{unit}.service").read_text()
+            for needle in (*needles, "--prefetch-multiplier=1"):
+                self.assertIn(needle, text, unit)
+        installer = (root / "installation" / "install.sh").read_text()
+        # The alerts worker is installed/enabled/restarted like the rest,
+        # and verification waits, pings every worker live, then requires
+        # the same PIDs still active (crash-loop cannot pass).
+        for needle in ("flowds-alerts flowds-celery-beat",
+                       "inspect ping --timeout=5",
+                       "MISSING_WORKERS",
+                       "SERVICE_PIDS",
+                       "crash-looping"):
+            self.assertIn(needle, installer)
+
+
+@override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
+class TimezoneTests(TestCase):
+    """One Tehran clock: app, Celery, API offsets, installer, services."""
+
+    def test_app_and_celery_zone_is_tehran(self):
+        import os
+        import time as time_mod
+
+        from django.conf import settings
+        from django.utils import timezone
+
+        self.assertEqual(settings.TIME_ZONE, "Asia/Tehran")
+        self.assertEqual(settings.CELERY_TIMEZONE, "Asia/Tehran")
+        self.assertTrue(settings.USE_TZ)
+        self.assertEqual(os.environ.get("TZ"), "Asia/Tehran")
+        self.assertEqual(time_mod.timezone, -12600)  # UTC+03:30
+        self.assertEqual(str(timezone.get_current_timezone()), "Asia/Tehran")
+        # Tehran is UTC+03:30 (no DST since 2022).
+        offset = timezone.localtime(timezone.now()).utcoffset()
+        self.assertEqual(offset.total_seconds(), 3.5 * 3600)
+
+    def test_health_reports_tehran_server_time(self):
+        r = self.client.get("/health/")
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        self.assertEqual(body["timezone"], "Asia/Tehran")
+        self.assertTrue(body["server_time"].endswith("+03:30"), body["server_time"])
+
+    def test_api_timestamps_carry_tehran_offset(self):
+        from datetime import datetime
+
+        from django.utils import timezone
+
+        admin = User.objects.create_superuser("tzadmin", "tz@example.com", "password123")
+        client = APIClient()
+        client.force_authenticate(admin)
+        moment = timezone.make_aware(
+            datetime(2026, 12, 19, 18, 55), timezone.get_current_timezone())
+        entry = LogEntry.objects.create(kind="admin", actor="tzadmin", action="x")
+        LogEntry.objects.filter(pk=entry.pk).update(created_at=moment)
+        r = client.get("/api/v1/logs/admin/")
+        self.assertEqual(r.status_code, 200, r.data)
+        created = r.data["results"][0]["created_at"]
+        self.assertTrue(created.startswith("2026-12-19T18:55"), created)
+        self.assertTrue(created.endswith("+03:30"), created)
+
+    def test_installer_sets_zone_and_ntp_on_install_and_repair(self):
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[2]
+        installer = (root / "installation" / "install.sh").read_text()
+        # Server zone + NTP sync, called unconditionally (install+repair).
+        for needle in ('FLOWDS_TZ="Asia/Tehran"', "timedatectl set-timezone",
+                       "timedatectl set-ntp true", "chronyc makestep",
+                       "NTPSynchronized", "sync_server_clock\n",
+                       "FLOWDS_TIME_ZONE=${FLOWDS_TZ}", "TZ=${FLOWDS_TZ}",
+                       "SET GLOBAL time_zone", "default-time-zone"):
+            self.assertIn(needle, installer)
+        for unit in ("flowds-web", "flowds-celery", "flowds-scheduler",
+                     "flowds-alerts", "flowds-celery-beat"):
+            text = (root / "deploy" / "systemd" / f"{unit}.service").read_text()
+            self.assertIn("Environment=TZ=Asia/Tehran", text, unit)

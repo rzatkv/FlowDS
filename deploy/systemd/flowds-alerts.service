@@ -1,0 +1,36 @@
+[Unit]
+Description=FlowDS Celery alerts worker (traffic alerts, monthly reset)
+After=network.target mysql.service mysqld.service redis-server.service redis.service
+Wants=network.target
+
+[Service]
+Type=exec
+User=flowds
+Group=flowds
+WorkingDirectory=__APP_DIR__/backend
+EnvironmentFile=/etc/flowds/flowds.env
+Environment=DJANGO_SETTINGS_MODULE=flowds_prod_settings
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=TZ=Asia/Tehran
+# Alert evaluation (SSH limit/block shells, SMTP, SMS) and the Jalali
+# monthly reset (SSH restore shells) run here, never on the scheduler
+# worker: their heavy work starved the 1-second dispatch tick and
+# slipped the admin's exact collect interval. One thread so two
+# evaluations can never fire the same alert twice. %%h passes a
+# literal %h (hostname) to Celery; a bare %h is systemd's home-dir
+# specifier. Distinct hostnames let the installer ping each worker.
+ExecStart=__APP_DIR__/venv/bin/celery -A config.celery:app worker --loglevel=INFO --concurrency=1 --prefetch-multiplier=1 --hostname=alerts@%%h -Q alerts
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=__APP_DIR__ /var/lib/flowds /var/log/flowds
+
+[Install]
+WantedBy=multi-user.target

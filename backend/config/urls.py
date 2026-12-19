@@ -2,11 +2,17 @@ from django.conf import settings
 from django.conf.urls.static import static
 from django.http import JsonResponse
 from django.urls import include, path
-
+from django.utils import timezone
 
 
 def health(request):
-    return JsonResponse({"ok": True, "service": "FlowDS"})
+    # server_time/timezone let the installer (and Reza) verify at a
+    # glance that the platform clock is Tehran time, not just the OS.
+    return JsonResponse({
+        "ok": True, "service": "FlowDS",
+        "timezone": settings.TIME_ZONE,
+        "server_time": timezone.localtime(timezone.now()).isoformat(),
+    })
 
 
 urlpatterns = [

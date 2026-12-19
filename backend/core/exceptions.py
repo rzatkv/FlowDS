@@ -1,4 +1,7 @@
 """Uniform error body {detail, code, fields} localized via Accept-Language."""
+from django.db import IntegrityError
+from django.db.models import ProtectedError
+from rest_framework.response import Response
 from rest_framework.views import exception_handler
 
 from .messages import localize_text, request_language, translate
@@ -8,6 +11,17 @@ STATUS_CODES = {401: "not_authenticated", 403: "permission_denied", 404: "not_fo
 
 
 def flowds_exception_handler(exc, context):
+    # Deleting a row still referenced with PROTECT (device/monitor with
+    # services) or violating a uniqueness constraint is a client-visible
+    # conflict, never a 500.
+    if isinstance(exc, ProtectedError):
+        lang = request_language(context.get("request"))
+        return Response({"detail": translate("resource_in_use", lang),
+                         "code": "resource_in_use", "fields": {}}, status=409)
+    if isinstance(exc, IntegrityError):
+        lang = request_language(context.get("request"))
+        return Response({"detail": translate("validation_error", lang),
+                         "code": "validation_error", "fields": {}}, status=400)
     response = exception_handler(exc, context)
     if response is None:
         return None

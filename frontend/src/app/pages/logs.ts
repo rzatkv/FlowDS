@@ -66,7 +66,7 @@ const COLUMN_DEFS: Column[] = [
         }
       </div>
 
-      @if (loading()) { <p class="empty">{{ i18n.d('loading') }}</p> }
+      @if (loading() && !rows().length) { <p class="empty">{{ i18n.d('loading') }}</p> }
       @else if (!rows().length) { <p class="empty">{{ i18n.d('noData') }}</p> }
       @else {
         <div class="table-wrap"><table class="tbl">

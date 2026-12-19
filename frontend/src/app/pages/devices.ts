@@ -5,6 +5,7 @@ import { I18n } from '../core/i18n';
 import {
   SHELL_VARIABLES, ShellLineError, isEnglishName, validateShellBody,
 } from '../core/shell-validation';
+import { CodeEditor } from '../shared/code-editor';
 import { DeviceTerminal, TerminalExecResult } from '../shared/device-terminal';
 import { Icon } from '../shared/icon';
 import { ConfirmDelete, Modal, Pager } from '../shared/ui';
@@ -35,7 +36,7 @@ type OperationKey = keyof Operations;
 @Component({
   selector: 'app-devices-page',
   standalone: true,
-  imports: [FormsModule, Icon, Modal, ConfirmDelete, Pager, DeviceTerminal],
+  imports: [FormsModule, Icon, Modal, ConfirmDelete, Pager, DeviceTerminal, CodeEditor],
   template: `
   <div class="page">
     <div class="page-head">
@@ -350,9 +351,11 @@ type OperationKey = keyof Operations;
     </div>
     <div class="field">
       <label>{{ i18n.t('متن شل', 'Shell body') }}</label>
-      <textarea class="input mono" dir="ltr" rows="12" [(ngModel)]="shellForm.body" spellcheck="false"
-                [class.invalid]="shellValidation().errors.length > 0 || !!sfe('body')"
-                [placeholder]="'interface %interface_name%\n description %description%'"></textarea>
+      <app-code-editor language="shell" [value]="shellForm.body"
+                       (valueChange)="shellForm.body = $event"
+                       [invalidLines]="invalidShellLines()"
+                       [label]="i18n.t('متن شل', 'Shell body')"
+                       [placeholder]="'interface %interface_name%\n description %description%'" />
       @if (sfe('body')) { <span class="field-error">{{ sfe('body') }}</span> }
     </div>
 
@@ -659,6 +662,9 @@ export class DevicesPage {
 
   shellValidation(): { ok: boolean; errors: ShellLineError[]; tooShort: boolean } {
     return validateShellBody(this.shellForm.body);
+  }
+  invalidShellLines(): number[] {
+    return this.shellValidation().errors.map((e) => e.line);
   }
   shellNameValid(): boolean { return isEnglishName(this.shellForm.name); }
   shellFormValid(): boolean { return this.shellNameValid() && this.shellValidation().ok; }

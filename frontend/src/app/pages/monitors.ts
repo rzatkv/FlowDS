@@ -6,6 +6,7 @@ import { I18n } from '../core/i18n';
 import { isEnglishName } from '../core/shell-validation';
 import { Icon } from '../shared/icon';
 import { DatePicker } from '../shared/date-picker';
+import { CodeEditor } from '../shared/code-editor';
 import { ChartCard, ChartKind, ConfirmDelete, Modal, Pager } from '../shared/ui';
 
 interface Monitor {
@@ -463,7 +464,7 @@ export class MonitorsPage {
               <td><strong>{{ p.server_name || p.service_code || '—' }}</strong>
                 @if (p.server_name && p.service_code) { <span class="mono muted" dir="ltr"> ({{ p.service_code }})</span> }</td>
               <td>{{ p.customer ?? '—' }}</td>
-              <td>{{ i18n.bytes(p.bytes) }}</td>
+              <td><bdi dir="ltr">{{ i18n.bytes(p.bytes) }}</bdi></td>
               <td>{{ p.added_by || '—' }}</td>
               <td><span class="badge">{{ sourceLabel(p.source) }}</span></td>
               <td>{{ i18n.date(p.created_at) }}</td>
@@ -549,7 +550,7 @@ export class PurchasesPage {
           </span>
           <p class="muted" style="margin:12px 0 0;font-weight:700">{{ i18n.t(def.fa, def.en) }}</p>
           <p class="value">{{ cards()?.[def.key]?.name || '—' }}</p>
-          <p class="muted" style="margin:0">{{ i18n.bytes(cards()?.[def.key]?.bytes) }}</p>
+          <p class="muted" style="margin:0"><bdi dir="ltr">{{ i18n.bytes(cards()?.[def.key]?.bytes) }}</bdi></p>
           <span class="stat-deco"><app-icon [name]="def.icon" [size]="76" /></span>
         </section>
       }
@@ -633,13 +634,13 @@ export class StatsPage {
     this.totalChart.update((s) => ({ ...s, range })); this.loadChart('total');
   }
   onTotalKind(kind: ChartKind): void {
-    this.totalChart.update((s) => ({ ...s, kind })); this.loadChart('total');
+    this.totalChart.update((s) => ({ ...s, kind }));
   }
   onDailyRange(range: string): void {
     this.dailyChart.update((s) => ({ ...s, range })); this.loadChart('daily');
   }
   onDailyKind(kind: ChartKind): void {
-    this.dailyChart.update((s) => ({ ...s, kind })); this.loadChart('daily');
+    this.dailyChart.update((s) => ({ ...s, kind }));
   }
 
   loadMonitors(silent = false): void {
@@ -674,7 +675,7 @@ export class StatsPage {
     this.patchMonitorChart(idx, { range }); this.loadMonitorChart(idx);
   }
   onMonitorKind(idx: number, kind: ChartKind): void {
-    this.patchMonitorChart(idx, { kind }); this.loadMonitorChart(idx);
+    this.patchMonitorChart(idx, { kind });
   }
 }
 
@@ -967,7 +968,7 @@ export class AlertsPage {
 @Component({
   selector: 'app-email-templates-page',
   standalone: true,
-  imports: [FormsModule, Icon, Modal, ConfirmDelete, Pager],
+  imports: [FormsModule, Icon, Modal, ConfirmDelete, Pager, CodeEditor],
   template: `
   <div class="page">
     <div class="page-head">
@@ -1044,9 +1045,10 @@ export class AlertsPage {
 
     <div class="field">
       <label>{{ i18n.t('متن قالب (HTML)', 'Template body (HTML)') }}</label>
-      <textarea class="input mono" dir="ltr" rows="10" [(ngModel)]="form.body_html" spellcheck="false"
-                [class.invalid]="!!fe('body_html')"
-                placeholder="<p>Hello %clientname%, your server %servername% reached %percentage%.</p>"></textarea>
+      <app-code-editor language="html" [value]="form.body_html"
+                       (valueChange)="form.body_html = $event"
+                       [label]="i18n.t('متن قالب (HTML)', 'Template body (HTML)')"
+                       placeholder="<p>Hello %clientname%, your server %servername% reached %percentage%.</p>" />
       @if (fe('body_html')) { <span class="field-error">{{ fe('body_html') }}</span> }
     </div>
 

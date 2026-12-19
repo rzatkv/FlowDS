@@ -1,4 +1,5 @@
 """Authoritative shell rules: English/ASCII, >=2 lines, interface-submode only."""
+import ipaddress
 import re
 
 ALLOWED_FIRST = {
@@ -60,17 +61,55 @@ def validate_shell(body):
     return {"ok": not errors, "errors": errors}
 
 
+def _is_reload_token(token):
+    return len(token) >= 3 and "reload".startswith(token)
+
+
 def terminal_blocked(command):
     """Device terminal: everything is allowed except reload (and its forms
-    like `reload in 5`, `reload at ...`, Cisco abbreviations, chained)."""
+    like `reload in 5`, `reload at ...`, Cisco abbreviations, chained,
+    and the config-mode escape `do reload` / `do rel`)."""
     text = (command or "").strip()
     if not text:
         return True
-    for segment in re.split(r"[;|&\n]+", text.lower()):
+    for segment in re.split(r"[;|&\r\n]+", text.lower()):
         tokens = re.findall(r"[a-z][a-z0-9\-]*", segment)
-        if tokens and len(tokens[0]) >= 3 and "reload".startswith(tokens[0]):
+        if not tokens:
+            continue
+        if _is_reload_token(tokens[0]):
+            return True
+        # `do <exec command>` runs an exec command from config mode, so a
+        # reload right after `do` is still a reload. A reload word later
+        # in a show/filter command (e.g. `show run | include reload`)
+        # is not a command position and stays allowed.
+        if tokens[0] == "do" and len(tokens) > 1 and _is_reload_token(tokens[1]):
             return True
     return False
+
+
+def parse_ip_addresses(value):
+    """Validate a service IP list: comma-separated IPs or CIDRs only.
+
+    Returns the normalized list (as entered, whitespace trimmed). Raises
+    ValueError on anything else — in particular CR/LF or extra words,
+    which would otherwise be rendered verbatim into a Cisco command
+    (`ip address <value>`) and inject arbitrary device commands.
+    """
+    ips = []
+    for part in (value or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if any(c.isspace() for c in part):
+            raise ValueError(f"invalid IP address: {part!r}")
+        ipaddress.ip_interface(part)  # accepts 1.2.3.4, 1.2.3.4/24, IPv6/CIDR
+        ips.append(part)
+    return ips
+
+
+def _clean_value(value):
+    """A substituted shell variable must never break out of its line."""
+    return re.sub(r"[\r\n]+", " ", str(value or "")).strip()
 
 def render_shell(body, service=None, device=None):
     if service is not None:
@@ -91,10 +130,13 @@ def render_shell(body, service=None, device=None):
             "%vlanid%": vlanid,
             "%vlan_id%": vlanid,
         }
-        ips = [p.strip() for p in (service.ip_addresses or "").split(",") if p.strip()]
+        # Defense in depth: even a legacy/hand-edited row must not inject
+        # commands. Invalid IPs raise; the caller records a failed execution.
+        ips = parse_ip_addresses(service.ip_addresses)
     else:
         values = {v: "" for v in VARIABLES}
         ips = []
+    values = {k: _clean_value(v) for k, v in values.items()}
     out = []
     for raw in (body or "").splitlines():
         line = raw.strip()

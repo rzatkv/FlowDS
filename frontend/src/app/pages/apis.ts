@@ -2,6 +2,7 @@ import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Api, ApiError, Paged, Toasts } from '../core/api';
 import { I18n } from '../core/i18n';
+import { panelDateIso, panelEndOfDayIso } from '../core/jalali';
 import { Icon } from '../shared/icon';
 import { DatePicker } from '../shared/date-picker';
 import { ConfirmDelete, Modal, Pager } from '../shared/ui';
@@ -61,7 +62,7 @@ function copyText(text: string, toasts: Toasts, i18n: I18n): void {
         </select>
       </div>
 
-      @if (loading()) { <p class="empty">{{ i18n.d('loading') }}</p> }
+      @if (loading() && !rows().length) { <p class="empty">{{ i18n.d('loading') }}</p> }
       @else if (!rows().length) { <p class="empty">{{ i18n.d('noData') }}</p> }
       @else {
         <div class="table-wrap"><table class="tbl">
@@ -193,7 +194,7 @@ export class ApiKeysPage implements OnInit {
     this.editing.set(row); this.errors.set({});
     this.form = {
       name: row.name, role: row.role,
-      expires_at: row.expires_at ? row.expires_at.slice(0, 10) : '',
+      expires_at: row.expires_at ? panelDateIso(row.expires_at) : '',
     };
     this.formOpen.set(true);
   }
@@ -202,7 +203,7 @@ export class ApiKeysPage implements OnInit {
     if (this.busy() || this.form.role === null) return;
     this.busy.set(true); this.errors.set({});
     const body: Record<string, unknown> = { name: this.form.name.trim(), role: this.form.role };
-    if (this.form.expires_at) body['expires_at'] = new Date(`${this.form.expires_at}T23:59:59`).toISOString();
+    if (this.form.expires_at) body['expires_at'] = panelEndOfDayIso(this.form.expires_at);
     else if (this.editing()) body['expires_at'] = null;
     const req = this.editing()
       ? this.api.patch<ApiKey>(`api-keys/${this.editing()!.id}/`, body)
@@ -250,7 +251,7 @@ export class ApiKeysPage implements OnInit {
           @for (p of permissions; track p.code) { <option [value]="p.code">{{ i18n.t(p.fa, p.en) }}</option> }
         </select>
       </div>
-      @if (loading()) { <p class="empty">{{ i18n.d('loading') }}</p> }
+      @if (loading() && !rows().length) { <p class="empty">{{ i18n.d('loading') }}</p> }
       @else if (!rows().length) { <p class="empty">{{ i18n.d('noData') }}</p> }
       @else {
         <div class="table-wrap"><table class="tbl">

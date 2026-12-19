@@ -96,7 +96,7 @@ const PAGE_SIZE = 20;
               }
             </tbody>
           </table>
-          @if (loading()) {
+          @if (loading() && !rows().length) {
             <div class="empty">{{ i18n.d('loading') }}</div>
           } @else if (!rows().length) {
             <div class="empty">{{ i18n.d('noData') }}</div>
@@ -385,7 +385,7 @@ export class CustomersPage {
               }
             </tbody>
           </table>
-          @if (loading()) {
+          @if (loading() && !rows().length) {
             <div class="empty">{{ i18n.d('loading') }}</div>
           } @else if (!rows().length) {
             <div class="empty">{{ i18n.d('noData') }}</div>
@@ -500,7 +500,7 @@ export class CustomerControlPage {
                         [labels]="labels()" [series]="series()"
                         [kind]="kind()" [range]="range()"
                         (kindChange)="kind.set($event)" (rangeChange)="onRange($event)" />
-        @if (chartLoading()) {
+        @if (chartLoading() && !labels().length) {
           <div class="empty">{{ i18n.d('loading') }}</div>
         } @else if (!labels().length) {
           <div class="empty">{{ i18n.d('noData') }}</div>

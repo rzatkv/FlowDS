@@ -6,7 +6,8 @@ from rest_framework import permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .common import log, run_initial_or_delete, run_shell_execution, restore_service, control_service
+from .common import (_shell_ok, log, run_initial_or_delete, run_shell_execution,
+                     restore_service, control_service)
 from .messages import error_response
 from .models import ApiKey, Customer, Service, TrafficPurchase
 from .pagination import StandardPagination
@@ -196,7 +197,15 @@ class _PublicControlView(PublicView):
         if self.action in ("limit", "block"):
             execution = control_service(service, self.action)
         else:
-            # manual restore only when traffic is available
+            # manual restore only when traffic is available, and only
+            # from the matching state (unlimit must not clear a block)
+            expected = "limited" if self.action == "unlimit" else "blocked"
+            if service.status == "active":
+                return Response({"service_code": service.service_code,
+                                 "status": service.status,
+                                 "execution_status": "skipped"})
+            if service.status != expected:
+                return error_response(request, "validation_error", 400)
             if service.total_bytes and service.used_bytes >= service.total_bytes:
                 return error_response(request, "traffic_exhausted", 400)
             ops = getattr(service.device, "operations", None)
@@ -204,8 +213,9 @@ class _PublicControlView(PublicView):
             if ops:
                 shell = ops.unlimit_shell if self.action == "unlimit" else ops.unblock_shell
             execution = run_shell_execution(service.device, shell, self.action, service=service)
-            service.status = "active"
-            service.save(update_fields=["status", "updated_at"])
+            if _shell_ok(execution):
+                service.status = "active"
+                service.save(update_fields=["status", "updated_at"])
         log("api", request.api_key.name, f"{self.action} {service.server_name}", execution.status, request)
         return Response({"service_code": service.service_code, "status": service.status,
                          "execution_status": execution.status})

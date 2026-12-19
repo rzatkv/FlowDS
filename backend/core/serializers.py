@@ -8,16 +8,78 @@ from .models import (ApiKey, ApiRole, CalendarEvent, Customer, Device, EmailTemp
                      LogEntry,
                      Monitor, Service, Shell, SystemSettings, StaffProfile, StaffRole, TerminalLog, TrafficAlert,
                      TrafficPurchase)
-from .shellrules import validate_shell
+from .permissions_catalog import ALL_STAFF_CODES, API_PERMISSIONS
+from .shellrules import parse_ip_addresses, validate_shell
 from .units import bytes_to_gb, display as traffic_display, gb_to_bytes
 
 User = get_user_model()
-ENGLISH_RE = re.compile(r"^[A-Za-z][A-Za-z0-9 _.\-]*$")
+ENGLISH_RE = re.compile(r"[A-Za-z][A-Za-z0-9 _.\-]*")
+CODE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.\-]*")
+HOST_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.\-]*(:[0-9]{1,5})?")
 
 
 def english_only(value, label="نام"):
-    if not ENGLISH_RE.match(value or ""):
+    # fullmatch, not match+$: "$" also matches before a trailing newline,
+    # and a newline in a value rendered into a device shell is injection.
+    if not ENGLISH_RE.fullmatch(value or ""):
         raise serializers.ValidationError(f"{label} باید حتما به انگلیسی باشد")
+    return value
+
+
+def actor_of(serializer):
+    request = serializer.context.get("request")
+    return getattr(request, "user", None)
+
+
+def actor_permissions(serializer):
+    """Permission codes the acting staff member may grant: all for a
+    superuser, otherwise only their own (no privilege escalation)."""
+    actor = actor_of(serializer)
+    if actor is not None and getattr(actor, "is_superuser", False):
+        return set(ALL_STAFF_CODES)
+    profile = getattr(actor, "profile", None) if actor is not None else None
+    return profile.permission_codes() if profile else set()
+
+
+def validate_permission_codes(value, allowed, serializer=None):
+    if not isinstance(value, list) or any(not isinstance(c, str) for c in value):
+        raise serializers.ValidationError("دسترسی‌ها باید فهرستی از کدها باشند")
+    unknown = [c for c in value if c not in allowed]
+    if unknown:
+        raise serializers.ValidationError(f"کد دسترسی نامعتبر است: {unknown[0]}")
+    if serializer is not None:
+        actor = actor_of(serializer)
+        if actor is not None and not actor.is_superuser:
+            excess = [c for c in value if c not in actor_permissions(serializer)]
+            if excess:
+                raise serializers.ValidationError(
+                    "نمی‌توانید دسترسی‌ای بیشتر از دسترسی خودتان بدهید")
+    return list(dict.fromkeys(value))
+
+
+def validate_host_value(value, label):
+    """Device/NfSen address: IP, hostname[:port], or http(s) URL (path ok,
+    e.g. https://netflow.example.ir/nfsen-api) — never credentials,
+    whitespace or control characters."""
+    value = (value or "").strip()
+    if not value:
+        return value
+    if any(c.isspace() or ord(c) < 32 for c in value):
+        raise serializers.ValidationError(f"{label} معتبر نیست")
+    if "://" in value:
+        from urllib.parse import urlparse
+        parsed = urlparse(value)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname \
+                or parsed.username or parsed.password or parsed.query or parsed.fragment:
+            raise serializers.ValidationError(f"{label} معتبر نیست")
+        return value
+    if not HOST_RE.fullmatch(value):
+        # bare IPv6 literal
+        import ipaddress
+        try:
+            ipaddress.ip_address(value)
+        except ValueError:
+            raise serializers.ValidationError(f"{label} معتبر نیست") from None
     return value
 
 
@@ -53,6 +115,9 @@ class StaffRoleSerializer(serializers.ModelSerializer):
     class Meta:
         model = StaffRole
         fields = ["id", "name", "permissions", "created_at", "updated_at"]
+
+    def validate_permissions(self, value):
+        return validate_permission_codes(value, ALL_STAFF_CODES, serializer=self)
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -135,6 +200,57 @@ class StaffSerializer(serializers.ModelSerializer):
         data["roles"] = data.pop("role_ids")
         return data
 
+    def validate_password(self, value):
+        if value and len(value) < 8:
+            raise serializers.ValidationError("رمز عبور باید حداقل ۸ کاراکتر باشد")
+        return value
+
+    def validate(self, attrs):
+        actor = actor_of(self)
+        instance = self.instance
+        # Privilege escalation guard: only a superuser may create/promote a
+        # superuser or touch a superuser account; a non-superuser may only
+        # assign roles whose permissions they already hold themselves.
+        if actor is not None and not actor.is_superuser:
+            if attrs.get("is_superuser"):
+                raise serializers.ValidationError(
+                    {"is_superuser": ["فقط مدیر ارشد می‌تواند مدیر ارشد بسازد"]})
+            if instance is not None and instance.is_superuser:
+                raise serializers.ValidationError(
+                    "فقط مدیر ارشد می‌تواند حساب مدیر ارشد را ویرایش کند")
+        role_ids = attrs.get("roles")
+        if role_ids is not None:
+            roles = list(StaffRole.objects.filter(id__in=role_ids))
+            if len(roles) != len(set(role_ids)):
+                raise serializers.ValidationError({"roles": ["نقش انتخاب‌شده وجود ندارد"]})
+            if actor is not None and not actor.is_superuser:
+                mine = actor_permissions(self)
+                for role in roles:
+                    if not set(role.permissions or []) <= mine:
+                        raise serializers.ValidationError(
+                            {"roles": ["نمی‌توانید نقشی با دسترسی بیشتر از خودتان بدهید"]})
+        phone = attrs.get("phone")
+        if phone:
+            clash = StaffProfile.objects.filter(phone=phone)
+            if instance is not None:
+                clash = clash.exclude(user=instance)
+            if clash.exists():
+                raise serializers.ValidationError(
+                    {"phone": ["این شماره همراه برای کارمند دیگری ثبت شده است"]})
+        # The last active superuser must not be demoted or deactivated:
+        # nobody could administer the panel afterwards.
+        if instance is not None and instance.is_superuser and instance.is_active:
+            demoted = attrs.get("is_superuser") is False
+            deactivated = attrs.get("is_active") is False
+            if demoted or deactivated:
+                others = User.objects.filter(is_superuser=True, is_active=True) \
+                    .exclude(pk=instance.pk).exists()
+                if not others:
+                    field = "is_superuser" if demoted else "is_active"
+                    raise serializers.ValidationError(
+                        {field: ["آخرین مدیر ارشد فعال را نمی‌توان حذف یا غیرفعال کرد"]})
+        return attrs
+
     def create(self, validated):
         phone = validated.pop("phone", "")
         roles = validated.pop("roles", [])
@@ -187,6 +303,14 @@ class DeviceSerializer(serializers.ModelSerializer):
         fields = ["id", "name", "ip", "ssh_port", "username", "password", "has_password",
                   "model", "hostname", "os_version", "terminal_enabled", "created_at", "updated_at"]
         read_only_fields = ["model", "hostname", "os_version"]
+
+    def validate_ip(self, value):
+        return validate_host_value(value, "آدرس دستگاه")
+
+    def validate_ssh_port(self, value):
+        if not 1 <= value <= 65535:
+            raise serializers.ValidationError("پورت SSH باید بین ۱ تا ۶۵۵۳۵ باشد")
+        return value
 
     def get_has_password(self, obj):
         return bool(obj.password_enc)
@@ -247,6 +371,19 @@ class MonitorSerializer(serializers.ModelSerializer):
                   "created_at", "updated_at"]
         read_only_fields = ["last_test_ok", "last_test_at", "last_collected_at"]
 
+    def validate_collect_interval_minutes(self, value):
+        if not isinstance(value, int) or isinstance(value, bool) \
+                or not 1 <= value <= 10080:
+            raise serializers.ValidationError(
+                "بازه جمع‌آوری باید بین ۱ تا ۱۰۰۸۰ دقیقه باشد")
+        return value
+
+    def validate_nfsen_ip(self, value):
+        return validate_host_value(value, "آدرس سرور NfSen")
+
+    def validate_nfsen_domain(self, value):
+        return validate_host_value(value, "دامنه سرور NfSen")
+
     def get_has_api_key(self, obj):
         return bool(obj.api_key_enc)
 
@@ -269,6 +406,13 @@ class CustomerSerializer(serializers.ModelSerializer):
         model = Customer
         fields = ["id", "customer_code", "full_name", "company_name", "email", "phone",
                   "created_at", "updated_at"]
+
+    def validate_customer_code(self, value):
+        if not CODE_RE.fullmatch(value or ""):
+            raise serializers.ValidationError("شناسه مشتری معتبر نیست")
+        if self.instance is not None and value != self.instance.customer_code:
+            raise serializers.ValidationError("شناسه مشتری قابل تغییر نیست")
+        return value
 
 
 class ServiceSerializer(serializers.ModelSerializer):
@@ -294,7 +438,9 @@ class ServiceSerializer(serializers.ModelSerializer):
                   "percent_used", "traffic_calc",
                   "device", "monitor", "customer", "reset_monthly", "status", "period_start",
                   "created_at", "updated_at"]
-        read_only_fields = ["extra_traffic_bytes", "used_bytes", "period_start"]
+        # status changes only through limit/block/restore (device shell),
+        # never by writing the field directly.
+        read_only_fields = ["extra_traffic_bytes", "used_bytes", "period_start", "status"]
 
     def to_internal_value(self, data):
         if hasattr(data, "copy"):
@@ -337,8 +483,30 @@ class ServiceSerializer(serializers.ModelSerializer):
         return value
 
     def validate_bandwidth_mbps(self, value):
-        if not isinstance(value, int) or value <= 0:
+        if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
             raise serializers.ValidationError("پهنای باند باید عددی و بر حسب مگابیت باشد")
+        return value
+
+    def validate_monthly_traffic_bytes(self, value):
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            raise serializers.ValidationError("ترافیک ماهانه نمی‌تواند منفی باشد")
+        return value
+
+    def validate_ip_addresses(self, value):
+        # Rendered verbatim into `ip address ...` on the device: only real
+        # IPs/CIDRs may pass, never free text (command injection).
+        try:
+            ips = parse_ip_addresses(value)
+        except ValueError:
+            raise serializers.ValidationError(
+                "آدرس‌های IP باید IP یا CIDR معتبر و با کاما جدا شده باشند") from None
+        return ", ".join(ips)
+
+    def validate_service_code(self, value):
+        if not CODE_RE.fullmatch(value or ""):
+            raise serializers.ValidationError("شناسه سرویس معتبر نیست")
+        if self.instance is not None and value != self.instance.service_code:
+            raise serializers.ValidationError("شناسه سرویس قابل تغییر نیست")
         return value
 
 
@@ -375,11 +543,20 @@ class TrafficAlertSerializer(serializers.ModelSerializer):
         fields = ["id", "percent", "action", "device_operation", "email_template", "send_email",
                   "send_sms", "enabled", "created_at", "updated_at"]
 
+    def validate_percent(self, value):
+        if not isinstance(value, int) or isinstance(value, bool) \
+                or not 1 <= value <= 100:
+            raise serializers.ValidationError("درصد هشدار باید بین ۱ تا ۱۰۰ باشد")
+        return value
+
 
 class ApiRoleSerializer(serializers.ModelSerializer):
     class Meta:
         model = ApiRole
         fields = ["id", "name", "permissions", "created_at", "updated_at"]
+
+    def validate_permissions(self, value):
+        return validate_permission_codes(value, API_PERMISSIONS)
 
 
 class ApiKeySerializer(serializers.ModelSerializer):

@@ -77,7 +77,7 @@ function normalizeCatalog(raw: unknown): PermGroup[] {
           @for (r of roles(); track r.id) { <option [value]="r.id">{{ r.name }}</option> }
         </select>
       </div>
-      @if (loading()) { <p class="empty">{{ i18n.d('loading') }}</p> }
+      @if (loading() && !rows().length) { <p class="empty">{{ i18n.d('loading') }}</p> }
       @else if (!rows().length) { <p class="empty">{{ i18n.d('noData') }}</p> }
       @else {
         <div class="table-wrap"><table class="tbl">
@@ -333,7 +333,7 @@ export class StaffPage implements OnInit {
         <input class="input" [placeholder]="i18n.d('search')" [value]="search"
                (input)="search = $any($event.target).value; page = 1; load()">
       </div>
-      @if (loading()) { <p class="empty">{{ i18n.d('loading') }}</p> }
+      @if (loading() && !rows().length) { <p class="empty">{{ i18n.d('loading') }}</p> }
       @else if (!rows().length) { <p class="empty">{{ i18n.d('noData') }}</p> }
       @else {
         <div class="table-wrap"><table class="tbl">

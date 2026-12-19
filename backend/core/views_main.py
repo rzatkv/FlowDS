@@ -13,8 +13,9 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from . import nfsen, sshutil
-from .common import (AdminLogMixin, StaffPermission, confirm_delete, crud_map, log,
-                     run_initial_or_delete, run_shell_execution, restore_service)
+from .common import (AdminLogMixin, StaffPermission, confirm_delete, crud_map,
+                     filter_created_between, log, run_initial_or_delete,
+                     run_shell_execution, restore_service)
 from .crypto import encrypt
 from .docs_data import docs_payload, postman_collection
 from .messages import error_response, localize_text, ok_detail, request_language, translate
@@ -36,6 +37,23 @@ from .calendar_fa import format_report_date
 from .units import format_traffic, parse_traffic_amount
 
 User = get_user_model()
+
+
+def _int_param(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _apply_date_filter(request, qs, params):
+    """(qs, error_response) — aware datetime bounds, never __date (MySQL
+    CONVERT_TZ returns NULL without timezone tables)."""
+    try:
+        return filter_created_between(qs, params.get("date_from"),
+                                      params.get("date_to")), None
+    except ValueError as exc:
+        return qs, error_response(request, "invalid_date", 400, field=str(exc))
 
 
 class BaseViewSet(AdminLogMixin, viewsets.ModelViewSet):
@@ -91,8 +109,11 @@ class DashboardLayoutView(APIView):
 
     def put(self, request):
         from .views_auth import profile_of
+        widgets = request.data.get("widgets", [])
+        if not isinstance(widgets, list) or len(widgets) > 100:
+            return error_response(request, "validation_error", 400, field="widgets")
         profile = profile_of(request.user)
-        profile.dashboard_layout = request.data.get("widgets", [])
+        profile.dashboard_layout = widgets
         profile.save(update_fields=["dashboard_layout"])
         return Response({"widgets": profile.dashboard_layout})
 
@@ -178,6 +199,8 @@ class DeviceViewSet(BaseViewSet):
         error = confirm_delete(request, "confirm_name", device.name)
         if error:
             return error
+        if device.services.exists():
+            return error_response(request, "resource_in_use", 409)
         return super().destroy(request, *args, **kwargs)
 
 
@@ -257,6 +280,33 @@ class MonitorViewSet(BaseViewSet):
         data.update(ok_detail(request, "connection_success"))
         return Response(data, status=status.HTTP_201_CREATED)
 
+    def update(self, request, *args, **kwargs):
+        # Editing connection fields re-tests the NfSen server exactly
+        # like create does; a failed test saves nothing.
+        partial = kwargs.pop("partial", False)
+        monitor = self.get_object()
+        serializer = self.get_serializer(monitor, data=request.data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        connection_changed = bool(data.get("api_key")) or any(
+            field in data and data[field] != getattr(monitor, field)
+            for field in ("device_name", "nfsen_ip", "nfsen_domain"))
+        if connection_changed:
+            candidate = Monitor(
+                device_name=data.get("device_name", monitor.device_name),
+                nfsen_ip=data.get("nfsen_ip", monitor.nfsen_ip),
+                nfsen_domain=data.get("nfsen_domain", monitor.nfsen_domain),
+                api_key_enc=monitor.api_key_enc)
+            ok, fields, detail = nfsen.test_monitor(
+                candidate, api_key=data.get("api_key") or None)
+            if not ok:
+                return _monitor_error(request, fields, detail)
+            serializer.save(last_test_ok=True, last_test_at=timezone.now())
+        else:
+            serializer.save()
+        log("admin", request.user.username, f"update monitor {monitor.device_name}", "", request)
+        return Response(self.get_serializer(monitor).data)
+
     @action(detail=True, methods=["post"], url_path="test-connection")
     def test_connection(self, request, pk=None):
         monitor = self.get_object()
@@ -289,6 +339,8 @@ class MonitorViewSet(BaseViewSet):
         error = confirm_delete(request, "confirm_name", monitor.device_name)
         if error:
             return error
+        if monitor.services.exists():
+            return error_response(request, "resource_in_use", 409)
         return super().destroy(request, *args, **kwargs)
 
 
@@ -330,10 +382,13 @@ class ServiceViewSet(BaseViewSet):
 
     def get_queryset(self):
         qs = super().get_queryset()
-        for param, field in (("status", "status"), ("device", "device_id"),
-                             ("monitor", "monitor_id"), ("customer", "customer_id")):
+        if self.request.query_params.get("status"):
+            qs = qs.filter(status=self.request.query_params["status"])
+        for param, field in (("device", "device_id"), ("monitor", "monitor_id"),
+                             ("customer", "customer_id")):
             if self.request.query_params.get(param):
-                qs = qs.filter(**{field: self.request.query_params[param]})
+                value = _int_param(self.request.query_params[param])
+                qs = qs.filter(**{field: value}) if value is not None else qs.none()
         return qs
 
     def create(self, request, *args, **kwargs):
@@ -390,14 +445,15 @@ class TrafficPurchaseViewSet(BaseViewSet):
     def get_queryset(self):
         qs = super().get_queryset()
         p = self.request.query_params
-        if p.get("service"):
-            qs = qs.filter(service_id=p["service"])
-        if p.get("customer"):
-            qs = qs.filter(customer_id=p["customer"])
-        if p.get("date_from"):
-            qs = qs.filter(created_at__date__gte=p["date_from"])
-        if p.get("date_to"):
-            qs = qs.filter(created_at__date__lte=p["date_to"])
+        for param, field in (("service", "service_id"), ("customer", "customer_id")):
+            if p.get(param):
+                value = _int_param(p[param])
+                qs = qs.filter(**{field: value}) if value is not None else qs.none()
+        try:
+            qs = filter_created_between(qs, p.get("date_from"), p.get("date_to"))
+        except ValueError as exc:
+            from rest_framework.exceptions import ValidationError
+            raise ValidationError({str(exc): ["invalid_date"]}) from None
         return qs
 
 
@@ -472,6 +528,11 @@ class StaffViewSet(BaseViewSet):
         error = confirm_delete(request, "confirm_username", user.username)
         if error:
             return error
+        if user.is_superuser and not request.user.is_superuser:
+            return error_response(request, "permission_denied", 403)
+        if user.is_superuser and user.is_active and not User.objects.filter(
+                is_superuser=True, is_active=True).exclude(pk=user.pk).exists():
+            return error_response(request, "last_superuser", 409)
         return super().destroy(request, *args, **kwargs)
 
 
@@ -535,10 +596,9 @@ class LogsView(APIView):
                 qs = qs.filter(Q(action__icontains=search) | Q(actor__icontains=search)
                                | Q(detail__icontains=search))
             serializer_cls = LogEntrySerializer
-        if request.query_params.get("date_from"):
-            qs = qs.filter(created_at__date__gte=request.query_params["date_from"])
-        if request.query_params.get("date_to"):
-            qs = qs.filter(created_at__date__lte=request.query_params["date_to"])
+        qs, error = _apply_date_filter(request, qs, request.query_params)
+        if error:
+            return error
         paginator = StandardPagination()
         page = paginator.paginate_queryset(qs, request)
         return paginator.get_paginated_response(serializer_cls(page, many=True).data)
@@ -573,10 +633,9 @@ class CustomersReportView(APIView):
         qs = Customer.objects.all().order_by("customer_code")
         if p.get("active_only") in ("1", "true"):
             qs = qs.filter(services__status="active").distinct()
-        if p.get("date_from"):
-            qs = qs.filter(created_at__date__gte=p["date_from"])
-        if p.get("date_to"):
-            qs = qs.filter(created_at__date__lte=p["date_to"])
+        qs, error = _apply_date_filter(request, qs, p)
+        if error:
+            return error
         lang = _report_lang(p.get("lang", "fa"))
         rows = [[c.customer_code, c.full_name, c.company_name, c.email, c.phone,
                  c.services.count(),
@@ -599,10 +658,9 @@ class ServicesReportView(APIView):
         qs = Service.objects.select_related("customer", "device", "monitor").order_by("service_code")
         if p.get("active_only") in ("1", "true"):
             qs = qs.filter(status="active")
-        if p.get("date_from"):
-            qs = qs.filter(created_at__date__gte=p["date_from"])
-        if p.get("date_to"):
-            qs = qs.filter(created_at__date__lte=p["date_to"])
+        qs, error = _apply_date_filter(request, qs, p)
+        if error:
+            return error
         lang = _report_lang(p.get("lang", "fa"))
         rows = [[s.service_code, s.server_name, s.customer.full_name if s.customer else "",
                  s.full_interface, f"{s.bandwidth_mbps}m", format_traffic(s.total_bytes, lang),

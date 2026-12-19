@@ -11,6 +11,7 @@ WorkingDirectory=__APP_DIR__/backend
 EnvironmentFile=/etc/flowds/flowds.env
 Environment=DJANGO_SETTINGS_MODULE=flowds_prod_settings
 Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=TZ=Asia/Tehran
 ExecStart=__APP_DIR__/venv/bin/celery -A config.celery:app beat --loglevel=INFO --schedule=/var/lib/flowds/celerybeat-schedule
 Restart=on-failure
 RestartSec=5

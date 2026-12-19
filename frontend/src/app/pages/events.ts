@@ -1,10 +1,13 @@
 import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Api, ApiError, Paged, Toasts } from '../core/api';
-import { I18n } from '../core/i18n';
+import { I18n, latinDigits } from '../core/i18n';
 import {
-  JALALI_MONTHS_EN, JALALI_MONTHS_FA, WEEKDAYS_FA, isoToJalali, jalaliMonthLength,
-  jalaliToIso, occasionsOn, todayJalali, toGregorian,
+  GREGORIAN_MONTHS_EN, GREGORIAN_MONTHS_FA, HIJRI_MONTHS_EN, HIJRI_MONTHS_FA,
+  JALALI_MONTHS_EN, JALALI_MONTHS_FA, WEEKDAYS_EN, WEEKDAYS_FA,
+  WEEKDAYS_SHORT_EN, WEEKDAYS_SHORT_FA, gregorianToHijri, hijriMonthLength,
+  hijriToGregorian, isoToJalali, jalaliMonthLength, jalaliToIso, occasionsOn,
+  todayJalali, toGregorian, toJalaali, weekdayIndex,
 } from '../core/jalali';
 import { Icon } from '../shared/icon';
 import { ConfirmDelete, Modal, Pager } from '../shared/ui';
@@ -67,11 +70,9 @@ interface CalendarEvent {
             } @else {
               <button type="button" class="ev-day" [class.today]="isToday(cell)"
                       [class.holiday]="dayHoliday(cell)" [class.friday]="isFriday(cell)"
-                      [class.selected]="selectedDay() === cell" (click)="selectedDay.set(cell)">
+                      [class.selected]="selectedDay() === cell" (click)="selectedDay.set(cell)"
+                      [attr.title]="dayTitles(cell).join('، ')">
                 <b>{{ i18n.calNum(cell) }}</b>
-                @for (title of dayTitles(cell); track title) {
-                  <span class="ev-tag">{{ title }}</span>
-                }
                 @if (dayTitles(cell).length) { <span class="ev-dot"></span> }
               </button>
             }
@@ -82,7 +83,8 @@ interface CalendarEvent {
       <aside class="ev-side">
         <section class="card ev-panel">
           <h3>{{ i18n.t('مناسبت‌های روز', 'Day occasions') }}</h3>
-          <p class="ev-sel-date">{{ selectedLabel() }}</p>
+          <p class="ev-sel-date">{{ selectedWeekday() }}، {{ selectedLabel() }}</p>
+          <p class="muted ev-all">{{ allCalendarsLabel() }}</p>
           @if (selectedTitles().length) {
             @for (t of selectedTitles(); track t) { <span class="ev-occ">{{ t }}</span> }
           } @else {
@@ -93,12 +95,18 @@ interface CalendarEvent {
           <h3>{{ i18n.t('مبدل تاریخ', 'Date converter') }}</h3>
           <label class="ev-conv-label">{{ i18n.t('شمسی', 'Jalali') }}</label>
           <div class="ev-conv">
-            <input class="input" type="number" [(ngModel)]="convJy" (ngModelChange)="convFromJalali()" aria-label="Jalali year">
-            <input class="input" type="number" min="1" max="12" [(ngModel)]="convJm" (ngModelChange)="convFromJalali()" aria-label="Jalali month">
-            <input class="input" type="number" min="1" max="31" [(ngModel)]="convJd" (ngModelChange)="convFromJalali()" aria-label="Jalali day">
+            <input class="input" type="text" inputmode="numeric" [value]="i18n.calNum(convJy)" (change)="setConv('convJy', $event); convFromJalali()" aria-label="Jalali year">
+            <input class="input" type="text" inputmode="numeric" [value]="i18n.calNum(convJm)" (change)="setConv('convJm', $event); convFromJalali()" aria-label="Jalali month">
+            <input class="input" type="text" inputmode="numeric" [value]="i18n.calNum(convJd)" (change)="setConv('convJd', $event); convFromJalali()" aria-label="Jalali day">
           </div>
           <label class="ev-conv-label">{{ i18n.t('میلادی', 'Gregorian') }}</label>
           <input class="input" type="date" [(ngModel)]="convIso" (ngModelChange)="convFromGregorian()">
+          <label class="ev-conv-label" style="margin-top:12px">{{ i18n.t('قمری', 'Hijri') }}</label>
+          <div class="ev-conv">
+            <input class="input" type="text" inputmode="numeric" [value]="i18n.calNum(convHy)" (change)="setConv('convHy', $event); convFromHijri()" aria-label="Hijri year">
+            <input class="input" type="text" inputmode="numeric" [value]="i18n.calNum(convHm)" (change)="setConv('convHm', $event); convFromHijri()" aria-label="Hijri month">
+            <input class="input" type="text" inputmode="numeric" [value]="i18n.calNum(convHd)" (change)="setConv('convHd', $event); convFromHijri()" aria-label="Hijri day">
+          </div>
         </section>
       </aside>
       </div>
@@ -123,9 +131,9 @@ interface CalendarEvent {
       </div>
 
       <section class="card">
-        @if (loading()) {
+        @if (loading() && !rows().length) {
           <p class="muted">{{ i18n.t('در حال بارگذاری…', 'Loading…') }}</p>
-        } @else if (failed()) {
+        } @else if (failed() && !rows().length) {
           <div class="empty">
             <p>{{ i18n.t('رویدادها از سرور دریافت نشد.', 'Events could not be loaded from the server.') }}</p>
             <button class="btn btn-ghost" (click)="load(page())">
@@ -236,37 +244,35 @@ interface CalendarEvent {
     /* Events calendar, selected-day label and date converter: Vazirmatn. */
     .ev-cal,.ev-cal button,.ev-cal select,.ev-cal option,.ev-sel-date,.ev-conv input{
       font-family:"Vazirmatn Variable",Vazirmatn,system-ui,-apple-system,"Segoe UI",sans-serif}
-    .ev-layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(260px,1fr);gap:16px;margin-bottom:18px;align-items:start}
+    .ev-layout{display:grid;grid-template-columns:minmax(0,400px) minmax(0,1fr);gap:16px;margin-bottom:18px;align-items:start}
     .ev-side{display:grid;gap:16px;min-width:0}
     .ev-panel h3{margin:0 0 10px;font-size:16px}
     .ev-sel-date{font-weight:800;color:var(--accent);margin:0 0 10px}
     .ev-occ{display:block;background:var(--accent-soft);border-radius:10px;padding:7px 10px;margin-bottom:7px;font-size:13px}
     .ev-conv{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:8px;margin-bottom:12px}
     .ev-conv-label{display:block;font-size:12px;color:var(--muted);font-weight:700;margin-bottom:6px}
-    .ev-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
-    .ev-sel{flex:0 1 150px}
+    .ev-head{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;margin-bottom:12px}
+    .ev-sel{flex:1 1 auto;min-width:0;padding:8px}
     .ev-next{transform:scaleX(-1)}
     :host-context([dir="rtl"]) .ev-next{transform:none}
     :host-context([dir="rtl"]) .ev-head .icon-btn:first-child{transform:scaleX(-1)}
     .ev-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
     .ev-week span{text-align:center;font-size:12px;color:var(--muted);font-weight:700;padding:4px 0}
     .ev-week span:last-child{color:#E5484D}
-    .ev-day{min-height:78px;border:1px solid var(--border);border-radius:14px;padding:7px;cursor:pointer;
-      background:var(--surface);color:var(--text);font:inherit;text-align:start;
-      display:flex;flex-direction:column;gap:3px;overflow:hidden;min-width:0}
+    .ev-day{position:relative;min-height:44px;border:1px solid var(--border);border-radius:12px;padding:6px 2px 10px;cursor:pointer;
+      background:var(--surface);color:var(--text);font:inherit;text-align:center;
+      display:flex;flex-direction:column;align-items:center;gap:2px;overflow:hidden;min-width:0}
     .ev-day:hover{border-color:var(--accent)}
     .ev-day.selected{outline:2px solid var(--accent);outline-offset:-2px}
     .ev-day.today{background:linear-gradient(135deg,var(--accent),var(--accent-2,var(--accent)));color:#fff;border-color:transparent}
-    .ev-day.today .ev-tag{background:rgba(255,255,255,.25);color:#fff}
     .ev-day.holiday b,.ev-day.friday b{color:#E5484D}
     .ev-day.today b{color:#fff}
-    .ev-tag{font-size:10.5px;line-height:1.5;background:var(--accent-soft);color:var(--text);
-      border-radius:7px;padding:1px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
-    .ev-dot{display:none;width:6px;height:6px;border-radius:50%;background:var(--accent);margin-top:auto}
+    .ev-dot{position:absolute;bottom:4px;inset-inline-start:50%;transform:translateX(50%);
+      width:5px;height:5px;border-radius:50%;background:var(--accent)}
     .ev-day.today .ev-dot{background:#fff}
     @media (max-width:1000px){.ev-layout{grid-template-columns:minmax(0,1fr)}}
-    @media (max-width:700px){.ev-day{min-height:50px;padding:5px;align-items:center;text-align:center}
-      .ev-tag{display:none}.ev-dot{display:block}.ev-sel{flex:1 1 110px}}
+    .ev-all{margin:-4px 0 10px;font-size:12.5px;line-height:1.9}
+    @media (max-width:700px){.ev-day{min-height:42px}.ev-sel{flex:1 1 110px}}
   `],
 })
 export class EventsPage {
@@ -275,6 +281,9 @@ export class EventsPage {
   private toasts = inject(Toasts);
 
   rows = signal<CalendarEvent[]>([]);
+  /** Calendar markers come from their own unfiltered load, so searching
+   *  or paging the table never empties the calendar. */
+  calEvents = signal<CalendarEvent[]>([]);
   count = signal(0);
   page = signal(1);
   loading = signal(true);
@@ -295,14 +304,15 @@ export class EventsPage {
   viewMonth = signal(this.today.jm);
   selectedDay = signal(this.today.jd);
   convJy = this.today.jy; convJm = this.today.jm; convJd = this.today.jd;
+  convHy = 0; convHm = 0; convHd = 0;
   convIso = jalaliToIso(this.today.jy, this.today.jm, this.today.jd);
   private searchTimer: ReturnType<typeof setTimeout> | null = null;
 
-  constructor() { this.load(1); }
+  constructor() { this.load(1); this.loadCalEvents(); this.syncConvHijri(); }
 
   months(): string[] { return this.i18n.lang() === 'fa' ? JALALI_MONTHS_FA : JALALI_MONTHS_EN; }
   weekdays(): string[] {
-    return this.i18n.lang() === 'fa' ? WEEKDAYS_FA : ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+    return this.i18n.lang() === 'fa' ? WEEKDAYS_SHORT_FA : WEEKDAYS_SHORT_EN;
   }
   years(): number[] {
     return Array.from({ length: 41 }, (_, i) => this.today.jy - 20 + i);
@@ -330,15 +340,57 @@ export class EventsPage {
     return `${this.i18n.calNum(this.selectedDay())} ${m} ${this.i18n.calNum(this.viewYear())}`;
   }
   selectedTitles(): string[] { return this.dayTitles(this.selectedDay()); }
+  setConv(field: 'convJy' | 'convJm' | 'convJd' | 'convHy' | 'convHm' | 'convHd', e: Event): void {
+    const raw = latinDigits((e.target as HTMLInputElement).value).replace(/[^0-9]/g, '');
+    this[field] = raw ? Number(raw) : 0;
+  }
   convFromJalali(): void {
     const y = Number(this.convJy), m = Number(this.convJm), d = Number(this.convJd);
     if (y > 0 && m >= 1 && m <= 12 && d >= 1 && d <= jalaliMonthLength(y, m)) {
       this.convIso = jalaliToIso(y, m, d);
+      this.syncConvHijri();
     }
   }
   convFromGregorian(): void {
     const j = isoToJalali(this.convIso);
-    if (j) { this.convJy = j.jy; this.convJm = j.jm; this.convJd = j.jd; }
+    if (j) { this.convJy = j.jy; this.convJm = j.jm; this.convJd = j.jd; this.syncConvHijri(); }
+  }
+  convFromHijri(): void {
+    const y = Number(this.convHy), m = Number(this.convHm), d = Number(this.convHd);
+    if (y > 0 && m >= 1 && m <= 12 && d >= 1 && d <= 30) {
+      const g = hijriToGregorian(y, m, Math.min(d, hijriMonthLength(y, m)));
+      this.convIso = `${g.gy}-${String(g.gm).padStart(2, '0')}-${String(g.gd).padStart(2, '0')}`;
+      const j = toJalaali(g.gy, g.gm, g.gd);
+      this.convJy = j.jy; this.convJm = j.jm; this.convJd = j.jd;
+    }
+  }
+  private syncConvHijri(): void {
+    const g = toGregorian(this.convJy, this.convJm, this.convJd);
+    const h = gregorianToHijri(g.gy, g.gm, g.gd);
+    this.convHy = h.hy; this.convHm = h.hm; this.convHd = h.hd;
+  }
+  selectedWeekday(): string {
+    const g = toGregorian(this.viewYear(), this.viewMonth(), this.selectedDay());
+    const idx = weekdayIndex(g.gy, g.gm, g.gd);
+    return this.i18n.lang() === 'fa' ? WEEKDAYS_FA[idx] : WEEKDAYS_EN[idx];
+  }
+  allCalendarsLabel(): string {
+    const fa = this.i18n.lang() === 'fa';
+    const g = toGregorian(this.viewYear(), this.viewMonth(), this.selectedDay());
+    const h = gregorianToHijri(g.gy, g.gm, g.gd);
+    const num = (v: number) => this.i18n.calNum(v);
+    const gm = fa ? GREGORIAN_MONTHS_FA[g.gm - 1] : GREGORIAN_MONTHS_EN[g.gm - 1];
+    const hm = fa ? HIJRI_MONTHS_FA[h.hm - 1] : HIJRI_MONTHS_EN[h.hm - 1];
+    return [
+      `${this.i18n.t('میلادی', 'Gregorian')}: ${num(g.gd)} ${gm} ${num(g.gy)}`,
+      `${this.i18n.t('قمری', 'Hijri')}: ${num(h.hd)} ${hm} ${num(h.hy)}`,
+    ].join(' • ');
+  }
+  loadCalEvents(): void {
+    this.api.get<Paged<CalendarEvent>>('calendar/events/', { page_size: 100 }, false).subscribe({
+      next: (res) => this.calEvents.set(res.results),
+      error: () => undefined,
+    });
   }
 
   cells(): number[] {
@@ -354,12 +406,12 @@ export class EventsPage {
     return this.viewYear() === this.today.jy && this.viewMonth() === this.today.jm && day === this.today.jd;
   }
   dayHoliday(day: number): boolean {
-    return occasionsOn(this.viewMonth(), day).some((o) => o.holiday)
+    return occasionsOn(this.viewYear(), this.viewMonth(), day).some((o) => o.holiday)
       || this.eventsOn(day).some((e) => e.is_holiday);
   }
   private eventsOn(day: number): CalendarEvent[] {
     const iso = jalaliToIso(this.viewYear(), this.viewMonth(), day);
-    return this.rows().filter((e) => {
+    return this.calEvents().filter((e) => {
       if (e.date?.slice(0, 10) === iso) return true;
       if (!e.repeat_yearly) return false;
       const j = isoToJalali(e.date);
@@ -367,7 +419,7 @@ export class EventsPage {
     });
   }
   dayTitles(day: number): string[] {
-    const official = occasionsOn(this.viewMonth(), day)
+    const official = occasionsOn(this.viewYear(), this.viewMonth(), day)
       .map((o) => (this.i18n.lang() === 'fa' ? o.fa : o.en));
     return [...official, ...this.eventsOn(day).map((e) => this.titleOf(e))].slice(0, 3);
   }
@@ -399,7 +451,7 @@ export class EventsPage {
   openAdd(): void {
     this.editing.set(null);
     this.form = {
-      title_fa: '', title_en: '', date: jalaliToIso(this.today.jy, this.today.jm, this.today.jd),
+      title_fa: '', title_en: '', date: jalaliToIso(this.viewYear(), this.viewMonth(), this.selectedDay()),
       description: '', is_holiday: false, repeat_yearly: false,
     };
     this.errors.set({});
@@ -432,6 +484,7 @@ export class EventsPage {
         this.formOpen.set(false);
         this.toasts.ok(this.i18n.t('رویداد ذخیره شد.', 'Event saved.'));
         this.load(this.page());
+        this.loadCalEvents();
       },
       error: (e: unknown) => {
         this.saving.set(false);
@@ -445,6 +498,7 @@ export class EventsPage {
         this.deleteTarget.set(null);
         this.toasts.ok(this.i18n.t('رویداد حذف شد.', 'Event deleted.'));
         this.load(this.page());
+        this.loadCalEvents();
       },
       error: () => this.deleteTarget.set(null),
     });
