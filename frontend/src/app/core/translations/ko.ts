@@ -1,4 +1,6 @@
 export const KO: Record<string, string> = {
+  'Monitoring System': '모니터링 시스템',
+  'Notification System': '알림 시스템',
   'Main menu': '메인 메뉴',
   'Expand menu': '메뉴 펼치기',
   'Collapse menu': '메뉴 접기',

@@ -14,9 +14,13 @@ const MENU: (MenuItem | MenuGroup)[] = [
   { path: '/dashboard', icon: 'dashboard', key: 'dashboard' },
   { icon: 'devices', key: 'devicesMenu', items: [
     { path: '/devices', icon: 'devices', key: 'devices' },
+  ]},
+  { icon: 'gauge', key: 'monitoringMenu', items: [
     { path: '/monitors', icon: 'monitor', key: 'monitors' },
     { path: '/purchases', icon: 'purchases', key: 'purchases' },
     { path: '/stats', icon: 'stats', key: 'stats' },
+  ]},
+  { icon: 'bell', key: 'notificationMenu', items: [
     { path: '/alerts', icon: 'alerts', key: 'alerts' },
     { path: '/email-templates', icon: 'email', key: 'emailTemplates' },
   ]},

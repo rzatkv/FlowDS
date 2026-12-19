@@ -1,4 +1,6 @@
 export const JA: Record<string, string> = {
+  'Monitoring System': '監視システム',
+  'Notification System': '通知システム',
   'Main menu': 'メインメニュー',
   'Expand menu': 'メニューを展開',
   'Collapse menu': 'メニューを折りたたむ',

@@ -1,4 +1,6 @@
 export const ZH: Record<string, string> = {
+  'Monitoring System': '监控系统',
+  'Notification System': '通知系统',
   'Main menu': '主菜单',
   'Expand menu': '展开菜单',
   'Collapse menu': '收起菜单',

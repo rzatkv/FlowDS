@@ -20,8 +20,8 @@ function asText(v: unknown): string { return typeof v === 'string' ? v : v === u
   selector: 'app-settings-page', standalone: true,
   imports: [FormsModule, Icon, Modal],
   template: `
-  <section class="page">
-    <div class="page-head">
+  <section class="page settings-page">
+    <div class="page-head settings-head">
       <span class="head-icon"><app-icon name="settings" [size]="26" /></span>
       <div style="flex:1;min-width:160px"><h1>{{ i18n.d('settings') }}</h1></div>
       <button type="button" class="btn btn-primary" [disabled]="busy() || loading()" (click)="save()">
@@ -31,8 +31,8 @@ function asText(v: unknown): string { return typeof v === 'string' ? v : v === u
 
     @if (loading()) { <p class="empty">{{ i18n.d('loading') }}</p> }
     @else {
-    <div class="card">
-      <div class="tabs" role="tablist">
+    <div class="card settings-card">
+      <div class="tabs settings-tabs" role="tablist">
         <button type="button" class="tab-btn" [class.active]="tab() === 'general'" (click)="tab.set('general')">
           <app-icon name="globe" [size]="17" /> {{ i18n.t('عمومی و زبان', 'General & language') }}
         </button>
@@ -54,7 +54,7 @@ function asText(v: unknown): string { return typeof v === 'string' ? v : v === u
       </div>
 
       @if (tab() === 'general') {
-        <div class="form-grid">
+        <div class="settings-panel form-grid">
           <div class="field">
             <label>{{ i18n.t('نام پنل (فارسی)', 'Panel name (Persian)') }}</label>
             <input class="input" [(ngModel)]="form.panel_name_fa" name="panel_name_fa" autocomplete="off">
@@ -75,9 +75,9 @@ function asText(v: unknown): string { return typeof v === 'string' ? v : v === u
       }
 
       @if (tab() === 'captcha') {
-        <div style="display:grid;gap:22px">
-          <div>
-            <label class="check">
+        <div class="settings-panel settings-stack">
+          <div class="settings-section">
+            <label class="check settings-check">
               <input type="checkbox" [(ngModel)]="form.google_captcha_enabled" name="google_captcha_enabled">
               <app-icon name="google" [size]="19" />
               <span>{{ i18n.t('کپچای گوگل', 'Google captcha') }}</span>
@@ -100,7 +100,7 @@ function asText(v: unknown): string { return typeof v === 'string' ? v : v === u
               </div>
             </div>
           </div>
-          <label class="check">
+          <label class="check settings-check settings-section">
             <input type="checkbox" [(ngModel)]="form.custom_captcha_enabled" name="custom_captcha_enabled">
             <app-icon name="shield" [size]="19" />
             <span>{{ i18n.t('کپچای سفارشی', 'Custom captcha') }}</span>
@@ -109,7 +109,7 @@ function asText(v: unknown): string { return typeof v === 'string' ? v : v === u
       }
 
       @if (tab() === 'sms') {
-        <div style="display:grid;gap:18px">
+        <div class="settings-panel settings-stack">
           <div class="field" style="max-width:360px">
             <label>{{ i18n.t('ارائه‌دهنده پیامک', 'SMS provider') }}</label>
             <select class="input" [(ngModel)]="form.sms_provider" name="sms_provider">
@@ -158,7 +158,7 @@ function asText(v: unknown): string { return typeof v === 'string' ? v : v === u
             <label>{{ i18n.t('قالب پیامک اعلان ترافیک', 'Traffic alert SMS template') }}</label>
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
               @for (v of smsVars; track v) {
-                <button type="button" class="btn btn-sm mono" dir="ltr" (click)="insertVar(v)">{{ v }}</button>
+                <button type="button" class="btn btn-sm mono var-chip" dir="ltr" (click)="insertVar(v)">{{ v }}</button>
               }
             </div>
             <textarea #smsTemplate class="input" rows="4" [(ngModel)]="form.sms_template" name="sms_template"
@@ -169,26 +169,26 @@ function asText(v: unknown): string { return typeof v === 'string' ? v : v === u
       }
 
       @if (tab() === 'theme') {
-        <div style="display:grid;gap:20px">
+        <div class="settings-panel settings-stack">
           <div class="field">
             <label>{{ i18n.t('حالت نمایش', 'Display mode') }}</label>
-            <div style="display:flex;gap:8px;flex-wrap:wrap">
-              <button type="button" class="btn" [class.btn-primary]="theme.mode() === 'light'" (click)="theme.setMode('light')">
+            <div class="segment">
+              <button type="button" class="btn segment-btn" [class.btn-primary]="theme.mode() === 'light'" (click)="theme.setMode('light')">
                 <app-icon name="sun" [size]="18" />{{ i18n.t('روشن', 'Light') }}
               </button>
-              <button type="button" class="btn" [class.btn-primary]="theme.mode() === 'dark'" (click)="theme.setMode('dark')">
+              <button type="button" class="btn segment-btn" [class.btn-primary]="theme.mode() === 'dark'" (click)="theme.setMode('dark')">
                 <app-icon name="moon" [size]="18" />{{ i18n.t('تیره', 'Dark') }}
               </button>
-              <button type="button" class="btn" [class.btn-primary]="theme.mode() === 'auto'" (click)="theme.setMode('auto')">
+              <button type="button" class="btn segment-btn" [class.btn-primary]="theme.mode() === 'auto'" (click)="theme.setMode('auto')">
                 <app-icon name="auto-theme" [size]="18" />{{ i18n.t('خودکار', 'Auto') }}
               </button>
             </div>
           </div>
           <div class="field">
             <label>{{ i18n.t('رنگ تم', 'Theme color') }} ({{ i18n.num(theme.presets.length) }})</label>
-            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:12px;max-width:720px">
+            <div class="swatch-grid">
               @for (preset of theme.presets; track preset.id) {
-                <button type="button" (click)="theme.setPreset(preset.id)"
+                <button type="button" class="swatch" (click)="theme.setPreset(preset.id)"
                         [attr.aria-label]="preset.id" [title]="preset.id"
                         [style.background]="preset.light.gradient"
                         [style.outline]="theme.preset() === preset.id ? '3px solid var(--accent)' : 'none'"
@@ -203,7 +203,7 @@ function asText(v: unknown): string { return typeof v === 'string' ? v : v === u
       }
 
       @if (tab() === 'session') {
-        <div class="form-grid">
+        <div class="settings-panel form-grid">
           <div class="field">
             <label>{{ i18n.t('مدت نشست پرسنل (ساعت)', 'Staff session duration (hours)') }}</label>
             <input class="input" type="number" min="1" max="720" step="1" dir="ltr"
@@ -216,8 +216,8 @@ function asText(v: unknown): string { return typeof v === 'string' ? v : v === u
       }
 
       @if (tab() === 'languages') {
-        <div style="display:grid;gap:16px">
-          <div class="toolbar" style="margin:0">
+        <div class="settings-panel settings-stack">
+          <div class="toolbar settings-toolbar">
             <select class="input" style="flex:0 1 220px" [(ngModel)]="editLang" name="editLang"
                     (ngModelChange)="langPage.set(1)"
                     [attr.aria-label]="i18n.t('زبان ویرایش', 'Language to edit')">
@@ -255,7 +255,7 @@ function asText(v: unknown): string { return typeof v === 'string' ? v : v === u
               </tbody>
             </table>
           </div>
-          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <div class="settings-pager">
             <button type="button" class="btn btn-ghost btn-sm" [disabled]="langPage() <= 1"
                     (click)="langPage.set(langPage() - 1)">{{ i18n.t('قبلی', 'Previous') }}</button>
             <span class="muted">{{ i18n.num(langPage()) }} / {{ i18n.num(langPages()) }}</span>
@@ -265,7 +265,7 @@ function asText(v: unknown): string { return typeof v === 'string' ? v : v === u
         </div>
       }
 
-      <div style="display:flex;justify-content:flex-end;margin-top:24px">
+      <div class="settings-savebar">
         <button type="button" class="btn btn-primary" [disabled]="busy()" (click)="save()">
           <app-icon name="check" [size]="18" />{{ i18n.d('save') }}
         </button>
@@ -290,6 +290,75 @@ function asText(v: unknown): string { return typeof v === 'string' ? v : v === u
       </div>
     </app-modal>
   </section>`,
+  styles: [`
+    .settings-page{max-width:1180px}
+    .settings-head{margin-bottom:22px}
+    .settings-card{padding:24px;border-radius:24px;overflow:hidden}
+    .settings-card::before{content:"";position:absolute;inset:0 0 auto 0;height:4px;
+      background:var(--accent-gradient);opacity:.9;pointer-events:none}
+    .settings-tabs{display:flex;gap:6px;flex-wrap:wrap;padding:6px;margin-bottom:22px;
+      border:1px solid color-mix(in srgb,var(--accent) 16%,var(--border));border-radius:18px;
+      background:linear-gradient(160deg,color-mix(in srgb,var(--surface-2) 88%,transparent),
+        color-mix(in srgb,var(--accent) 7%,var(--surface-2)));
+      box-shadow:inset 0 2px 8px rgba(20,18,60,.06)}
+    .settings-tabs .tab-btn{display:inline-flex;align-items:center;gap:8px;border-radius:13px;
+      padding:11px 16px;transition:transform .18s,background .2s,color .2s,box-shadow .2s}
+    .settings-tabs .tab-btn:hover{transform:translateY(-1px)}
+    .settings-panel{position:relative;padding:22px;border-radius:20px;
+      border:1px solid color-mix(in srgb,var(--accent) 13%,var(--border));
+      background:linear-gradient(165deg,color-mix(in srgb,var(--surface) 90%,transparent),
+        color-mix(in srgb,var(--accent) 5%,var(--surface-2)));
+      box-shadow:0 12px 32px color-mix(in srgb,var(--accent) 8%,rgba(20,18,60,.07)),
+        inset 0 1px 0 color-mix(in srgb,#fff 50%,transparent);
+      animation:panel-in .35s cubic-bezier(.22,1,.36,1) both}
+    @keyframes panel-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+    .settings-stack{display:grid;gap:18px}
+    .settings-section{padding:18px;border-radius:17px;
+      border:1px solid color-mix(in srgb,var(--accent) 12%,var(--border));
+      background:color-mix(in srgb,var(--surface) 82%,transparent);
+      box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 45%,transparent)}
+    .settings-check{font-weight:800}
+    .settings-check input{width:21px;height:21px;flex:none}
+    .settings-page .field{gap:8px}
+    .settings-page .field label{font-size:13.5px}
+    .settings-page .input{min-height:46px}
+    .settings-page textarea.input{min-height:auto;line-height:1.8;resize:vertical}
+    .var-chip{border-radius:999px;padding:6px 13px;font-size:12.5px;
+      background:var(--accent-soft);color:var(--accent);border-color:transparent}
+    .var-chip:hover{background:var(--accent-gradient);color:#fff}
+    .segment{display:inline-flex;gap:5px;flex-wrap:wrap;padding:5px;border-radius:16px;
+      border:1px solid color-mix(in srgb,var(--accent) 16%,var(--border));
+      background:color-mix(in srgb,var(--surface-2) 85%,transparent);
+      box-shadow:inset 0 2px 8px rgba(20,18,60,.06)}
+    .segment-btn{border:none;box-shadow:none;background:transparent;border-radius:12px}
+    .segment-btn:hover{box-shadow:none;color:var(--accent)}
+    .segment-btn.btn-primary{color:#fff;box-shadow:0 10px 22px color-mix(in srgb,var(--accent) 38%,transparent)}
+    .swatch-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:14px;max-width:720px}
+    .swatch{box-shadow:0 10px 22px rgba(20,18,60,.18),inset 0 2px 3px rgba(255,255,255,.5),
+        inset 0 -6px 12px rgba(0,0,0,.18);
+      transition:transform .18s cubic-bezier(.22,1,.36,1),box-shadow .18s}
+    .swatch:hover{transform:translateY(-3px) scale(1.06);
+      box-shadow:0 16px 30px rgba(20,18,60,.24),inset 0 2px 3px rgba(255,255,255,.55),
+        inset 0 -6px 12px rgba(0,0,0,.18)}
+    .settings-toolbar{margin:0;padding:14px;border-radius:17px;
+      border:1px solid color-mix(in srgb,var(--accent) 12%,var(--border));
+      background:color-mix(in srgb,var(--surface) 82%,transparent)}
+    .settings-pager{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap}
+    .settings-savebar{display:flex;justify-content:flex-end;margin-top:22px;padding-top:18px;
+      border-top:1px solid color-mix(in srgb,var(--accent) 13%,var(--border))}
+    .settings-title{margin:0 0 18px;display:flex;gap:9px;align-items:center;flex-wrap:wrap;
+      font-size:18px;font-weight:900}
+    .settings-title app-icon{color:var(--accent)}
+    @media (max-width:700px){
+      .settings-card{padding:16px;border-radius:20px}
+      .settings-panel{padding:16px;border-radius:17px}
+      .settings-tabs{flex-wrap:nowrap;overflow-x:auto}
+      .settings-tabs .tab-btn{white-space:nowrap}
+      .segment{display:flex}
+      .segment-btn{flex:1;justify-content:center}
+      .settings-savebar .btn{width:100%;justify-content:center}
+    }
+  `],
 })
 export class SettingsPage implements OnInit {
   i18n = inject(I18n);
@@ -456,17 +525,17 @@ export class SettingsPage implements OnInit {
   selector: 'app-profile-page', standalone: true,
   imports: [FormsModule, Icon],
   template: `
-  <section class="page">
-    <div class="page-head">
+  <section class="page settings-page">
+    <div class="page-head settings-head">
       <span class="head-icon"><app-icon name="profile" [size]="26" /></span>
       <div style="flex:1;min-width:160px"><h1>{{ i18n.d('profile') }}</h1></div>
     </div>
 
     @if (loading()) { <p class="empty">{{ i18n.d('loading') }}</p> }
     @else {
-    <div style="display:grid;gap:16px">
-      <form class="card" (ngSubmit)="saveProfile()">
-        <h2 style="margin-top:0;display:flex;gap:8px;align-items:center">
+    <div class="settings-stack">
+      <form class="card settings-card" (ngSubmit)="saveProfile()">
+        <h2 class="settings-title">
           <app-icon name="profile" [size]="21" />{{ i18n.t('اطلاعات پروفایل', 'Profile information') }}
         </h2>
         <div class="form-grid">
@@ -512,8 +581,8 @@ export class SettingsPage implements OnInit {
         </div>
       </form>
 
-      <form class="card" (ngSubmit)="changePassword()">
-        <h2 style="margin-top:0;display:flex;gap:8px;align-items:center">
+      <form class="card settings-card" (ngSubmit)="changePassword()">
+        <h2 class="settings-title">
           <app-icon name="lock" [size]="21" />{{ i18n.t('تغییر رمز عبور', 'Change password') }}
         </h2>
         <div class="form-grid">
@@ -537,8 +606,8 @@ export class SettingsPage implements OnInit {
         </div>
       </form>
 
-      <div class="card">
-        <h2 style="margin-top:0;display:flex;gap:8px;align-items:center">
+      <div class="card settings-card">
+        <h2 class="settings-title">
           <app-icon name="shield" [size]="21" />{{ i18n.t('تأیید دو مرحله‌ای', 'Two-factor authentication') }}
           @if (twoFactor()) { <span class="badge ok">{{ i18n.t('فعال', 'Enabled') }}</span> }
           @else { <span class="badge warn">{{ i18n.t('غیرفعال', 'Disabled') }}</span> }
@@ -602,6 +671,75 @@ export class SettingsPage implements OnInit {
     </div>
     }
   </section>`,
+  styles: [`
+    .settings-page{max-width:1180px}
+    .settings-head{margin-bottom:22px}
+    .settings-card{padding:24px;border-radius:24px;overflow:hidden}
+    .settings-card::before{content:"";position:absolute;inset:0 0 auto 0;height:4px;
+      background:var(--accent-gradient);opacity:.9;pointer-events:none}
+    .settings-tabs{display:flex;gap:6px;flex-wrap:wrap;padding:6px;margin-bottom:22px;
+      border:1px solid color-mix(in srgb,var(--accent) 16%,var(--border));border-radius:18px;
+      background:linear-gradient(160deg,color-mix(in srgb,var(--surface-2) 88%,transparent),
+        color-mix(in srgb,var(--accent) 7%,var(--surface-2)));
+      box-shadow:inset 0 2px 8px rgba(20,18,60,.06)}
+    .settings-tabs .tab-btn{display:inline-flex;align-items:center;gap:8px;border-radius:13px;
+      padding:11px 16px;transition:transform .18s,background .2s,color .2s,box-shadow .2s}
+    .settings-tabs .tab-btn:hover{transform:translateY(-1px)}
+    .settings-panel{position:relative;padding:22px;border-radius:20px;
+      border:1px solid color-mix(in srgb,var(--accent) 13%,var(--border));
+      background:linear-gradient(165deg,color-mix(in srgb,var(--surface) 90%,transparent),
+        color-mix(in srgb,var(--accent) 5%,var(--surface-2)));
+      box-shadow:0 12px 32px color-mix(in srgb,var(--accent) 8%,rgba(20,18,60,.07)),
+        inset 0 1px 0 color-mix(in srgb,#fff 50%,transparent);
+      animation:panel-in .35s cubic-bezier(.22,1,.36,1) both}
+    @keyframes panel-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+    .settings-stack{display:grid;gap:18px}
+    .settings-section{padding:18px;border-radius:17px;
+      border:1px solid color-mix(in srgb,var(--accent) 12%,var(--border));
+      background:color-mix(in srgb,var(--surface) 82%,transparent);
+      box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 45%,transparent)}
+    .settings-check{font-weight:800}
+    .settings-check input{width:21px;height:21px;flex:none}
+    .settings-page .field{gap:8px}
+    .settings-page .field label{font-size:13.5px}
+    .settings-page .input{min-height:46px}
+    .settings-page textarea.input{min-height:auto;line-height:1.8;resize:vertical}
+    .var-chip{border-radius:999px;padding:6px 13px;font-size:12.5px;
+      background:var(--accent-soft);color:var(--accent);border-color:transparent}
+    .var-chip:hover{background:var(--accent-gradient);color:#fff}
+    .segment{display:inline-flex;gap:5px;flex-wrap:wrap;padding:5px;border-radius:16px;
+      border:1px solid color-mix(in srgb,var(--accent) 16%,var(--border));
+      background:color-mix(in srgb,var(--surface-2) 85%,transparent);
+      box-shadow:inset 0 2px 8px rgba(20,18,60,.06)}
+    .segment-btn{border:none;box-shadow:none;background:transparent;border-radius:12px}
+    .segment-btn:hover{box-shadow:none;color:var(--accent)}
+    .segment-btn.btn-primary{color:#fff;box-shadow:0 10px 22px color-mix(in srgb,var(--accent) 38%,transparent)}
+    .swatch-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:14px;max-width:720px}
+    .swatch{box-shadow:0 10px 22px rgba(20,18,60,.18),inset 0 2px 3px rgba(255,255,255,.5),
+        inset 0 -6px 12px rgba(0,0,0,.18);
+      transition:transform .18s cubic-bezier(.22,1,.36,1),box-shadow .18s}
+    .swatch:hover{transform:translateY(-3px) scale(1.06);
+      box-shadow:0 16px 30px rgba(20,18,60,.24),inset 0 2px 3px rgba(255,255,255,.55),
+        inset 0 -6px 12px rgba(0,0,0,.18)}
+    .settings-toolbar{margin:0;padding:14px;border-radius:17px;
+      border:1px solid color-mix(in srgb,var(--accent) 12%,var(--border));
+      background:color-mix(in srgb,var(--surface) 82%,transparent)}
+    .settings-pager{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap}
+    .settings-savebar{display:flex;justify-content:flex-end;margin-top:22px;padding-top:18px;
+      border-top:1px solid color-mix(in srgb,var(--accent) 13%,var(--border))}
+    .settings-title{margin:0 0 18px;display:flex;gap:9px;align-items:center;flex-wrap:wrap;
+      font-size:18px;font-weight:900}
+    .settings-title app-icon{color:var(--accent)}
+    @media (max-width:700px){
+      .settings-card{padding:16px;border-radius:20px}
+      .settings-panel{padding:16px;border-radius:17px}
+      .settings-tabs{flex-wrap:nowrap;overflow-x:auto}
+      .settings-tabs .tab-btn{white-space:nowrap}
+      .segment{display:flex}
+      .segment-btn{flex:1;justify-content:center}
+      .settings-savebar .btn{width:100%;justify-content:center}
+    }
+  `],
 })
 export class ProfilePage implements OnInit {
   i18n = inject(I18n);

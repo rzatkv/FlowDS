@@ -1,4 +1,6 @@
 export const AR: Record<string, string> = {
+  'Monitoring System': 'نظام المراقبة',
+  'Notification System': 'نظام الإشعارات',
   'Main menu': 'القائمة الرئيسية',
   'Expand menu': 'توسيع القائمة',
   'Collapse menu': 'طي القائمة',

@@ -260,6 +260,52 @@ declare global {
       .hero-dots{justify-content:center}
       .login-layout{gap:26px}
     }
+
+    /* LMP beautification */
+    .login-container{
+      background:
+        radial-gradient(820px 520px at 88% -8%,rgba(255,255,255,.5),transparent 60%),
+        radial-gradient(700px 520px at -8% 108%,rgba(255,255,255,.35),transparent 60%),
+        var(--hero-gradient);
+    }
+    :host-context(html[data-mode="dark"]) .login-container{
+      background:
+        radial-gradient(820px 520px at 88% -8%,color-mix(in srgb,var(--accent) 45%,transparent),transparent 60%),
+        radial-gradient(700px 520px at -8% 108%,color-mix(in srgb,var(--accent-2) 40%,transparent),transparent 60%),
+        linear-gradient(150deg,#141830,#1d2142 55%,#141830);
+    }
+    .login-card{position:relative;border-radius:30px;padding:34px 30px;
+      background:color-mix(in srgb,var(--glass) 88%,transparent);
+      box-shadow:0 34px 90px rgba(24,16,80,.32),inset 0 1px 0 rgba(255,255,255,.65)}
+    :host-context(html[data-mode="dark"]) .login-card{
+      box-shadow:0 34px 90px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.14)}
+    .login-card::before{content:"";position:absolute;top:0;inset-inline:34px;height:4px;border-radius:0 0 6px 6px;
+      background:var(--accent-gradient);box-shadow:0 4px 16px color-mix(in srgb,var(--accent) 55%,transparent)}
+    .login-card h2{background:linear-gradient(120deg,var(--text) 30%,var(--accent));
+      -webkit-background-clip:text;background-clip:text;color:transparent}
+    .login-card .input{padding:13px 16px;font-size:15px}
+    .login-card .wide{padding:14px;font-size:15.5px;border-radius:16px}
+    .hero-logo{position:relative;width:104px;height:104px;padding:10px;border-radius:30px;
+      background:rgba(255,255,255,.22);border:1px solid rgba(255,255,255,.5);
+      backdrop-filter:blur(14px) saturate(1.4);-webkit-backdrop-filter:blur(14px) saturate(1.4);
+      box-shadow:0 24px 54px rgba(24,16,80,.35),inset 0 1px 0 rgba(255,255,255,.6)}
+    .hero-logo img{width:100%;height:100%;object-fit:contain}
+    .login-hero h1{text-shadow:0 4px 30px rgba(24,16,80,.4)}
+    .hero-slide{text-shadow:0 2px 20px rgba(24,16,80,.38)}
+    .seg{box-shadow:0 14px 34px rgba(24,16,80,.22),inset 0 1px 0 rgba(255,255,255,.55)}
+    .seg button{transition:background .2s,color .2s,transform .15s}
+    .seg button:hover{transform:translateY(-1px)}
+    .seg button.active{box-shadow:0 8px 20px color-mix(in srgb,var(--accent) 45%,transparent)}
+    .login-error{border-radius:15px;padding:12px 16px;box-shadow:0 10px 26px rgba(220,38,38,.16);
+      animation:login-shake .4s ease both}
+    @keyframes login-shake{0%,100%{transform:none}25%{transform:translateX(4px)}75%{transform:translateX(-4px)}}
+    .link-btn{transition:color .15s,opacity .15s}
+    .link-btn:hover{text-decoration:underline;text-underline-offset:4px}
+    .social .btn{border-radius:16px;padding:13px}
+    @media (max-width:760px){
+      .login-card{padding:26px 20px;border-radius:26px}
+      .hero-logo{width:84px;height:84px;border-radius:24px}
+    }
   `],
 })
 export class LoginPage implements OnInit {

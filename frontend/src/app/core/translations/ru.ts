@@ -1,4 +1,6 @@
 export const RU: Record<string, string> = {
+  'Monitoring System': 'Система мониторинга',
+  'Notification System': 'Система уведомлений',
   'Main menu': 'Главное меню',
   'Expand menu': 'Развернуть меню',
   'Collapse menu': 'Свернуть меню',
