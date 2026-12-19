@@ -3,7 +3,6 @@ from django.conf.urls.static import static
 from django.http import JsonResponse
 from django.urls import include, path
 
-from core.urls import public_urlpatterns
 
 
 def health(request):
@@ -13,7 +12,6 @@ def health(request):
 urlpatterns = [
     path("health/", health),
     path("api/v1/", include("core.urls")),
-    path("api/public/v1/", include(public_urlpatterns)),
 ]
 
 # Uploaded avatars in development; Nginx serves /uploads/ in production.

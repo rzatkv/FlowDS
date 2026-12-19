@@ -19,7 +19,53 @@ router.register("staff", views_main.StaffViewSet, basename="staff")
 router.register("staff-roles", views_main.StaffRoleViewSet, basename="staff-roles")
 router.register("calendar/events", views_calendar.CalendarEventViewSet, basename="calendar-events")
 
+def _is_api_key(request):
+    header = request.headers.get("Authorization", "")
+    return header[:7].lower() == "bearer " and header[7:].strip().startswith("flowds_")
+
+
+def _dispatch(staff_view, public_view, code_kwarg=None):
+    """Panel (JWT) and web-service (API key) share /api/v1/ paths; route by token type."""
+    def view(request, *args, **kwargs):
+        if _is_api_key(request):
+            return public_view(request, *args, **kwargs)
+        if code_kwarg and code_kwarg in kwargs:
+            kwargs["pk"] = kwargs.pop(code_kwarg)
+        return staff_view(request, *args, **kwargs)
+    return view
+
+
+_customer_list = _dispatch(
+    views_main.CustomerViewSet.as_view({"get": "list", "post": "create"}),
+    views_public.PublicCustomersView.as_view())
+_customer_detail = _dispatch(
+    views_main.CustomerViewSet.as_view(
+        {"get": "retrieve", "put": "update", "patch": "partial_update", "delete": "destroy"}),
+    views_public.PublicCustomerDetailView.as_view(), code_kwarg="customer_code")
+_service_list = _dispatch(
+    views_main.ServiceViewSet.as_view({"get": "list", "post": "create"}),
+    views_public.PublicServicesView.as_view())
+_service_detail = _dispatch(
+    views_main.ServiceViewSet.as_view(
+        {"get": "retrieve", "put": "update", "patch": "partial_update", "delete": "destroy"}),
+    views_public.PublicServiceDetailView.as_view(), code_kwarg="service_code")
+_service_add_traffic = _dispatch(
+    views_main.ServiceViewSet.as_view({"post": "add_traffic"}),
+    views_public.PublicAddTrafficView.as_view(), code_kwarg="service_code")
+
 urlpatterns = [
+    # Web-service API lives under /api/v1/ too (Bearer API key).
+    path("customers/", _customer_list),
+    path("customers/<str:customer_code>/", _customer_detail),
+    path("services/", _service_list),
+    path("services/<str:service_code>/add-traffic/", _service_add_traffic),
+    path("services/<str:service_code>/limit/", views_public.PublicLimitServiceView.as_view()),
+    path("services/<str:service_code>/block/", views_public.PublicBlockServiceView.as_view()),
+    path("services/<str:service_code>/unlimit/", views_public.PublicUnlimitServiceView.as_view()),
+    path("services/<str:service_code>/unblock/", views_public.PublicUnblockServiceView.as_view()),
+    path("services/<str:service_code>/", _service_detail),
+    path("charts/", views_public.PublicChartsView.as_view()),
+    path("purchases/", views_public.PublicPurchasesView.as_view()),
     path("auth/login/", views_auth.LoginView.as_view()),
     path("auth/login/2fa/", views_auth.Login2faView.as_view()),
     path("auth/login/phone/request/", views_auth.PhoneRequestView.as_view()),
@@ -57,16 +103,3 @@ urlpatterns = [
     path("", include(router.urls)),
 ]
 
-public_urlpatterns = [
-    path("customers/", views_public.PublicCustomersView.as_view()),
-    path("customers/<str:customer_code>/", views_public.PublicCustomerDetailView.as_view()),
-    path("services/", views_public.PublicServicesView.as_view()),
-    path("services/<str:service_code>/add-traffic/", views_public.PublicAddTrafficView.as_view()),
-    path("services/<str:service_code>/limit/", views_public.PublicLimitServiceView.as_view()),
-    path("services/<str:service_code>/block/", views_public.PublicBlockServiceView.as_view()),
-    path("services/<str:service_code>/unlimit/", views_public.PublicUnlimitServiceView.as_view()),
-    path("services/<str:service_code>/unblock/", views_public.PublicUnblockServiceView.as_view()),
-    path("services/<str:service_code>/", views_public.PublicServiceDetailView.as_view()),
-    path("charts/", views_public.PublicChartsView.as_view()),
-    path("purchases/", views_public.PublicPurchasesView.as_view()),
-]

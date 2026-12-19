@@ -407,7 +407,7 @@ interface Endpoint {
   request: Record<string, unknown> | null; response: unknown;
 }
 
-const BASE = 'https://panel.example.com/api/public/v1/';
+const BASE = 'https://panel.example.com/api/v1/';
 const TOKEN = 'YOUR_TOKEN';
 
 const ENDPOINTS: Endpoint[] = [
@@ -606,7 +606,7 @@ function sample(lang: string, ep: Endpoint): string {
         <h2 style="margin-top:0">{{ i18n.t(ep.titleFa, ep.titleEn) }}</h2>
         <p style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <span class="badge" [class.ok]="ep.method === 'GET'" [class.warn]="ep.method === 'PATCH'">{{ ep.method }}</span>
-          <span class="mono" dir="ltr" style="word-break:break-all">/api/public/v1/{{ ep.path }}</span>
+          <span class="mono" dir="ltr" style="word-break:break-all">/api/v1/{{ ep.path }}</span>
           <span class="badge"><app-icon name="lock" [size]="14" /> <span class="mono" dir="ltr">{{ ep.permission }}</span></span>
         </p>
         <p>{{ i18n.t(ep.descFa, ep.descEn) }}</p>
@@ -642,7 +642,7 @@ export class ApiDocsPage implements OnInit {
   readonly endpoints = ENDPOINTS;
   readonly langs = LANGS;
   lang = signal('cURL');
-  baseUrl = signal('/api/public/v1/');
+  baseUrl = signal('/api/v1/');
 
   ngOnInit(): void {
     // Structured docs from the backend when available; built-in contract docs otherwise.

@@ -1,7 +1,7 @@
 # FlowDS Backend
 
 Django + DRF + MySQL 9 + Redis + Celery. Staff API `/api/v1/`, public web-service API
-`/api/public/v1/` with `Authorization: Bearer <token>`.
+`/api/v1/` with `Authorization: Bearer <token>`.
 
 Traffic is in **gigabytes** (1 GB = 1024³ bytes): services accept
 `monthly_traffic_gb` (fractional allowed) and expose `monthly_traffic_gb`,

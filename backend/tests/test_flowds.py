@@ -376,18 +376,18 @@ class FlowDSTests(TestCase):
     def test_public_bearer_allow_and_deny(self):
         raw = self._api_key(["customers.read"])
         c = APIClient()
-        r = c.get("/api/public/v1/customers/", HTTP_AUTHORIZATION=f"Bearer {raw}")
+        r = c.get("/api/v1/customers/", HTTP_AUTHORIZATION=f"Bearer {raw}")
         self.assertEqual(r.status_code, 200)
-        r = c.post("/api/public/v1/customers/", {"customer_code": "C2", "full_name": "X"}, format="json",
+        r = c.post("/api/v1/customers/", {"customer_code": "C2", "full_name": "X"}, format="json",
                    HTTP_AUTHORIZATION=f"Bearer {raw}")
         self.assertEqual(r.status_code, 403)
-        r = c.get("/api/public/v1/customers/", HTTP_X_API_KEY=raw)
+        r = c.get("/api/v1/customers/", HTTP_X_API_KEY=raw)
         self.assertIn(r.status_code, (401, 403))
 
     def test_public_add_traffic_purchase(self):
         service = self.make_service()
         raw = self._api_key(["services.add_traffic"])
-        r = APIClient().post(f"/api/public/v1/services/{service.service_code}/add-traffic/",
+        r = APIClient().post(f"/api/v1/services/{service.service_code}/add-traffic/",
                              {"bytes": 250}, format="json", HTTP_AUTHORIZATION=f"Bearer {raw}")
         self.assertEqual(r.status_code, 201)
         self.assertEqual(r.data["source"], "api")
@@ -461,7 +461,7 @@ class FlowDSTests(TestCase):
         self.assertEqual(r.data["gb"], 0.5)
         self.assertEqual(r.data["display"], {"value": 500.0, "unit": "MB"})
         raw = self._api_key(["services.add_traffic"])
-        r = APIClient().post(f"/api/public/v1/services/{service.service_code}/add-traffic/",
+        r = APIClient().post(f"/api/v1/services/{service.service_code}/add-traffic/",
                              {"gb": 2}, format="json", HTTP_AUTHORIZATION=f"Bearer {raw}")
         self.assertEqual(r.status_code, 201)
         self.assertEqual(r.data["gb"], 2.0)
