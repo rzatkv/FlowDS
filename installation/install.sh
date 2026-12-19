@@ -552,7 +552,13 @@ if [ "${WANT_SSL}" -eq 1 ]; then
     [ -n "${DOMAIN}" ] && [ -n "${EMAIL}" ] || die "SSL needs both --domain and --email."
     if ! have certbot; then
         log "Installing certbot"
-        if [ "${FAMILY}" = "debian" ]; then pkg_install certbot python3-certbot-nginx; else pkg_install certbot python3-certbot-nginx; fi
+        if [ "${FAMILY}" = "debian" ]; then
+            pkg_install certbot python3-certbot-nginx
+        else
+            # certbot lives in EPEL on RHEL-family systems.
+            pkg_install epel-release || true
+            pkg_install certbot python3-certbot-nginx
+        fi
     fi
     certbot --nginx -d "${DOMAIN}" --non-interactive --agree-tos -m "${EMAIL}" --redirect
     sed -i 's/^FLOWDS_COOKIE_SECURE=.*/FLOWDS_COOKIE_SECURE=1/' "${ENV_FILE}"
