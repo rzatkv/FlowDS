@@ -78,10 +78,10 @@ export class Api {
 
   private url(path: string): string { return this.base + path.replace(/^\//, ''); }
 
-  private handle<T>(obs: Observable<T>, notify = true): Observable<T> {
+  private handle<T>(obs: Observable<T>, notify = true, path = ''): Observable<T> {
     return obs.pipe(catchError((err: unknown) => {
       const apiErr = toApiError(err, this.i18n);
-      if (notify && apiErr.status !== 401) this.toasts.err(apiErr.detail);
+      if (notify && (apiErr.status !== 401 || path.startsWith('auth/'))) this.toasts.err(apiErr.detail);
       return throwError(() => apiErr);
     }));
   }
@@ -91,23 +91,23 @@ export class Api {
     for (const [k, v] of Object.entries(params)) {
       if (v !== null && v !== undefined && v !== '') p = p.set(k, String(v));
     }
-    return this.handle(this.http.get<T>(this.url(path), { params: p }), notify);
+    return this.handle(this.http.get<T>(this.url(path), { params: p }), notify, path;
   }
 
   post<T>(path: string, body: unknown = {}, notify = true): Observable<T> {
-    return this.handle(this.http.post<T>(this.url(path), body), notify);
+    return this.handle(this.http.post<T>(this.url(path), body), notify, path;
   }
 
   put<T>(path: string, body: unknown): Observable<T> {
-    return this.handle(this.http.put<T>(this.url(path), body));
+    return this.handle(this.http.put<T>(this.url(path), body), notify, path;
   }
 
   patch<T>(path: string, body: unknown): Observable<T> {
-    return this.handle(this.http.patch<T>(this.url(path), body));
+    return this.handle(this.http.patch<T>(this.url(path), body), notify, path;
   }
 
   delete<T>(path: string, body: unknown = {}): Observable<T> {
-    return this.handle(this.http.request<T>('delete', this.url(path), { body }));
+    return this.handle(this.http.request<T>('delete', this.url(path), { body }), true, path;
   }
 
   /** Download a file (reports, Postman, PDF docs) as a blob and save it. */
