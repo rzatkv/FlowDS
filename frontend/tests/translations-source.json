@@ -611,5 +611,7 @@
  "A complete API with Bearer tokens, access roles, documentation and a Postman file.": "API کامل با توکن Bearer، نقش‌های دسترسی، مستندات و فایل Postman.",
  "System, terminal, web-service and admin logs with search and filters.": "لاگ سیستم، ترمینال، وب‌سرویس و کارهای ادمین‌ها با جستجو و فیلتر.",
  "Fine-grained roles, two-factor authentication, and Google, Telegram and phone sign-in.": "نقش‌های ریز و دقیق، تأیید دو مرحله‌ای و ورود با گوگل، تلگرام و شماره همراه.",
- "A fully responsive look with a collapsible menu and light, dark and auto modes.": "ظاهر کاملاً ریسپانسیو با منوی جمع‌شونده و حالت روشن، تیره و خودکار."
+ "A fully responsive look with a collapsible menu and light, dark and auto modes.": "ظاهر کاملاً ریسپانسیو با منوی جمع‌شونده و حالت روشن، تیره و خودکار.",
+ "Check if a customer exists": "بررسی وجود مشتری",
+ "Checks whether a customer exists in the system using exactly one of the customer_code, email or phone parameters; sending none or more than one returns a 400 error. In the response, exists says whether the customer is present and customer carries only the numeric id, customer code and full name, or is null; the email and phone are never returned. Email matching is case-insensitive, and Persian digits and spaces in the phone number are ignored.": "وجود مشتری در سیستم را با دقیقاً یکی از پارامترهای customer_code یا email یا phone بررسی می‌کند؛ اگر هیچ‌کدام یا بیش از یکی فرستاده شود خطای 400 برمی‌گردد. در پاسخ، exists مشخص می‌کند مشتری هست یا نه و customer فقط شناسه عددی، شناسه مشتری و نام و نام خانوادگی را دارد یا null است؛ ایمیل و شماره همراه هرگز برگردانده نمی‌شود. جستجوی ایمیل به بزرگی و کوچکی حروف حساس نیست و در شماره همراه رقم‌های فارسی و فاصله نادیده گرفته می‌شود."
 }

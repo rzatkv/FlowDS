@@ -66,7 +66,12 @@ _service_end = _dispatch(
     views_main.ServiceViewSet.as_view({"post": "end"}),
     views_public.PublicEndServiceView.as_view(), code_kwarg="service_code")
 def _not_public(request, *args, **kwargs):
-    """Manual reset is a panel-only feature; the web service has no such method."""
+    """One side has no such method (manual reset is panel-only; the
+    customer-exists check is web-service-only): a clean 404 for an
+    authenticated caller, 401 when no token was sent at all."""
+    if not request.headers.get("Authorization"):
+        return JsonResponse({"detail": "Authentication credentials were not provided.",
+                             "code": "not_authenticated", "fields": {}}, status=401)
     return JsonResponse({"detail": "Not found."}, status=404)
 
 
@@ -79,6 +84,8 @@ urlpatterns = [
     path("devices/", _device_list),
     path("monitors/", _monitor_list),
     path("customers/", _customer_list),
+    path("customers/exists/",
+         _dispatch(_not_public, views_public.PublicCustomerExistsView.as_view())),
     path("customers/preview-name/",
          views_main.CustomerViewSet.as_view({"post": "preview_name"})),
     path("customers/<str:customer_code>/", _customer_detail),

@@ -123,6 +123,47 @@ class PublicCustomersView(PublicView):
             raise PermissionDenied("دسترسی این کلید کافی نیست")
 
 
+def _normalize_phone(value):
+    """Latin digits, no spaces: Persian/Arabic digits become 0-9 and
+    every whitespace character is removed, on both sides of a lookup."""
+    digits = str(value or "").translate(
+        str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
+    return "".join(digits.split())
+
+
+class PublicCustomerExistsView(PublicView):
+    """Check whether a customer exists, by exactly one exact lookup:
+    ``customer_code`` (exact), ``email`` (case-insensitive, stripped)
+    or ``phone`` (exact after digit/space normalization). The answer
+    carries only id/customer_code/full_name -- never email, phone or
+    company -- and an absent customer is ``exists: false``, not 404."""
+    required_api_permission = "customers.read"
+
+    def get(self, request):
+        lookups = ("customer_code", "email", "phone")
+        given = [name for name in lookups if name in request.query_params]
+        if len(given) != 1 or len(request.query_params.getlist(given[0])) != 1 \
+                or not request.query_params[given[0]].strip():
+            return error_response(request, "customer_lookup_invalid", 400)
+        name, value = given[0], request.query_params[given[0]]
+        if name == "customer_code":
+            customer = Customer.objects.filter(customer_code=value).first()
+        elif name == "email":
+            customer = Customer.objects.filter(
+                email__iexact=value.strip()).order_by("id").first()
+        else:
+            wanted = _normalize_phone(value)
+            customer = next(
+                (row for row in Customer.objects.exclude(phone="")
+                 .order_by("id").only("id", "customer_code", "full_name", "phone")
+                 if _normalize_phone(row.phone) == wanted), None)
+        if customer is None:
+            return Response({"exists": False, "customer": None})
+        return Response({"exists": True, "customer": {
+            "id": customer.id, "customer_code": customer.customer_code,
+            "full_name": customer.full_name}})
+
+
 class PublicCustomerDetailView(PublicView):
     required_api_permission = "customers.write"
 

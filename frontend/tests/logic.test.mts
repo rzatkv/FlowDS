@@ -106,4 +106,19 @@ assert.deepEqual(todayJalali(), toJalaali(tg.gy, tg.gm, tg.gd));
 assert.match(i18nSrc, /timeZone: PANEL_TIME_ZONE/);
 assert.match(i18nSrc, /panelWallTimeToUtcMs/);
 
+// Web-service docs: 18 endpoint cards incl. the customer-exists check
+// (customers.read), the help section mentions it, and the demo answers it
+// with a real 400 for a wrong parameter count.
+const apisSrc = readFileSync(new URL('../src/app/pages/apis.ts', import.meta.url), 'utf8');
+assert.equal([...apisSrc.matchAll(/^\s+id: '[a-z-]+', method:/gm)].length, 18);
+assert.match(apisSrc, /id: 'customer-exists', method: 'GET', path: 'customers\/exists\/\?customer_code=/);
+assert.match(apisSrc, /'customer-exists'[^}]*permission: 'customers\.read'/s);
+const helpSrc = readFileSync(new URL('../src/app/pages/help.ts', import.meta.url), 'utf8');
+assert.match(helpSrc, /customer-exists method with exactly one of the customer code, email or phone/);
+assert.match(helpSrc, /متد بررسی وجود مشتری با دقیقاً یکی از شناسه مشتری، ایمیل یا شماره همراه/);
+const demoSrc = readFileSync(new URL('../src/app/core/demo.ts', import.meta.url), 'utf8');
+assert.match(demoSrc, /seg === 'customers\/exists'/);
+assert.match(demoSrc, /new HttpErrorResponse\(\{\s*status: 400/);
+assert.match(demoSrc, /throwError\(\(\) => err\)/);
+
 console.log('logic tests passed');

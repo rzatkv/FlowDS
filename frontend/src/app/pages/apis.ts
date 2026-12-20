@@ -445,6 +445,14 @@ const ENDPOINTS: Endpoint[] = [
     response: { count: 1, next: null, previous: null, results: [{ id: 1, customer_code: 'CUST-1001', full_name: 'Ali Rezaei', company_name: '', email: 'ali@example.com', phone: '09120000000' }] },
   },
   {
+    id: 'customer-exists', method: 'GET', path: 'customers/exists/?customer_code=CUST-1001', permission: 'customers.read',
+    titleFa: 'بررسی وجود مشتری', titleEn: 'Check if a customer exists',
+    descFa: 'وجود مشتری در سیستم را با دقیقاً یکی از پارامترهای customer_code یا email یا phone بررسی می‌کند؛ اگر هیچ‌کدام یا بیش از یکی فرستاده شود خطای 400 برمی‌گردد. در پاسخ، exists مشخص می‌کند مشتری هست یا نه و customer فقط شناسه عددی، شناسه مشتری و نام و نام خانوادگی را دارد یا null است؛ ایمیل و شماره همراه هرگز برگردانده نمی‌شود. جستجوی ایمیل به بزرگی و کوچکی حروف حساس نیست و در شماره همراه رقم‌های فارسی و فاصله نادیده گرفته می‌شود.',
+    descEn: 'Checks whether a customer exists in the system using exactly one of the customer_code, email or phone parameters; sending none or more than one returns a 400 error. In the response, exists says whether the customer is present and customer carries only the numeric id, customer code and full name, or is null; the email and phone are never returned. Email matching is case-insensitive, and Persian digits and spaces in the phone number are ignored.',
+    request: null,
+    response: { exists: true, customer: { id: 1, customer_code: 'CUST-1001', full_name: 'Ali Rezaei' } },
+  },
+  {
     id: 'edit-customer', method: 'PATCH', path: 'customers/CUST-1001/', permission: 'customers.write',
     titleFa: 'ویرایش مشتری', titleEn: 'Edit customer',
     descFa: 'اطلاعات مشتری را با شناسه مشتری ویرایش می‌کند. فقط فیلدهای ارسالی تغییر می‌کنند.',
@@ -455,8 +463,8 @@ const ENDPOINTS: Endpoint[] = [
   {
     id: 'create-service', method: 'POST', path: 'services/', permission: 'services.write',
     titleFa: 'ایجاد سرویس', titleEn: 'Create service',
-    descFa: 'سرویس جدید ایجاد می‌کند و عملیات ایجاد اولیه روی دستگاه اجرا می‌شود؛ اگر آن عملیات خطا بدهد سرویس ساخته نمی‌شود. نام سرور اختصاصی حتماً انگلیسی است. حجم ترافیک دوره با monthly_traffic_gb بر حسب GiB یا monthly_traffic_bytes بر حسب بایت داده می‌شود. شناسه عددی دستگاه و پایشگر از لیست دستگاه‌ها و لیست پایشگرهای ترافیک گرفته می‌شود. reset_mode یکی از jalali_monthly (ریست روز اول ماه شمسی)، billing (ریست دقیقاً سر ends_at) یا none (بدون ریست خودکار) است و در billing هر دو تاریخ starts_at و ends_at الزامی‌اند.',
-    descEn: 'Creates a new service and runs the initial operation on the device; if that operation fails the service is not created. The dedicated server name must be English. The period traffic quota is monthly_traffic_gb in GiB or monthly_traffic_bytes in bytes. The numeric device and monitor ids come from the device list and the traffic monitor list. reset_mode is jalali_monthly (reset on the 1st of the Jalali month), billing (reset exactly at ends_at) or none (never auto-reset), and billing requires both starts_at and ends_at.',
+    descFa: 'سرویس جدید ایجاد می‌کند و عملیات ایجاد اولیه روی دستگاه اجرا می‌شود؛ اگر آن عملیات خطا بدهد سرویس ساخته نمی‌شود. نام سرور اختصاصی حتماً انگلیسی است. حجم ترافیک دوره با monthly_traffic_gb بر حسب GiB یا monthly_traffic_bytes بر حسب بایت داده می‌شود. شناسه عددی دستگاه از لیست دستگاه‌ها (GET /api/v1/devices/) و شناسه عددی پایشگر از لیست پایشگرهای ترافیک (GET /api/v1/monitors/) گرفته می‌شود. reset_mode یکی از jalali_monthly (ریست روز اول ماه شمسی)، billing (ریست دقیقاً سر ends_at) یا none (بدون ریست خودکار) است؛ فقط در billing هر دو تاریخ starts_at و ends_at الزامی‌اند. در دو حالت jalali_monthly و none، فیلد ends_at اختیاری است و می‌تواند خالی باشد؛ اگر خالی باشد مسدودی خودکار پایان دوره وجود ندارد و اگر ends_at ثبت شده باشد، در هر سه حالت اگر تمدیدی ثبت نشده باشد سرویس سر ends_at خودکار مسدود می‌شود.',
+    descEn: 'Creates a new service and runs the initial operation on the device; if that operation fails the service is not created. The dedicated server name must be English. The period traffic quota is monthly_traffic_gb in GiB or monthly_traffic_bytes in bytes. The numeric device id comes from the device list (GET /api/v1/devices/) and the numeric monitor id from the traffic monitor list (GET /api/v1/monitors/). reset_mode is jalali_monthly (reset on the 1st of the Jalali month), billing (reset exactly at ends_at) or none (never auto-reset), and only billing requires both starts_at and ends_at. In jalali_monthly and none modes, ends_at is optional and may be empty; when it is empty there is no automatic end-of-period block, and when ends_at is set, in all three modes the service is blocked automatically at ends_at if no renewal is registered.',
     request: {
       service_code: 'SRV-2001', server_name: 'server-01', customer: 1,
       ip_addresses: '192.168.1.10/24', interface_type: 'Port-channel', interface_name: '2.1351',

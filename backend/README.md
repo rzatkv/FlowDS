@@ -18,9 +18,12 @@ remaining are always reported separately (`used_bytes`/`used_display` and
 ## Service periods, renewal, manual reset, end
 
 - `reset_mode`: `jalali_monthly` (reset on the 1st of the Jalali month),
-  `billing` (customer billing period; `starts_at` and `ends_at` required,
-  reset exactly at `ends_at` whatever the period length) or `none` (never
-  auto-reset). `reset_monthly` is a legacy alias kept in sync; send only
+  `billing` (customer billing period; only this mode requires both
+  `starts_at` and `ends_at`, reset exactly at `ends_at` whatever the
+  period length) or `none` (never auto-reset). In `jalali_monthly` and
+  `none` both dates are optional and `ends_at` may be empty, with no
+  automatic expiry block; if `ends_at` is set in any of the three
+  modes, the automatic block at `ends_at` applies. `reset_monthly` is a legacy alias kept in sync; send only
   `reset_mode` in new requests.
 - At every reset moment the system first collects from NfSen and records the
   baseline, and only then resets. If NfSen does not answer, the reset is
@@ -53,6 +56,15 @@ remaining are always reported separately (`used_bytes`/`used_display` and
   `GET /api/v1/monitors/`
   (`id,device_name,collect_interval_minutes,last_test_ok,last_collected_at`)
   -- the numeric `device`/`monitor` ids for create-service come from these.
+- Public web-service customer-existence check (`customers.read`):
+  `GET /api/v1/customers/exists/` with exactly one of `customer_code`
+  (exact), `email` (case-insensitive, stripped) or `phone` (exact after
+  Persian/Arabic digits become Latin and spaces are removed on both
+  sides); none/multiple/empty returns 400 `customer_lookup_invalid`.
+  The response is `{"exists": true, "customer": {"id", "customer_code",
+  "full_name"}}` or `{"exists": false, "customer": null}` -- email,
+  phone and company name are never returned. The public web service
+  has 18 methods in total.
 - Public web-service actions (by service code, Bearer token):
   `POST /api/v1/services/{service_code}/renew/` (`services.write`),
   `.../end/`, `.../limit/', `.../block/`, `.../unlimit/`,

@@ -556,6 +556,80 @@ class FlowDSTests(TestCase):
         r = c.get("/api/v1/customers/", HTTP_X_API_KEY=raw)
         self.assertIn(r.status_code, (401, 403))
 
+    def test_public_customer_exists(self):
+        self.customer.company_name = "Acme"
+        self.customer.save()
+        raw = self._api_key(["customers.read"])
+        c = APIClient()
+        auth = {"HTTP_AUTHORIZATION": f"Bearer {raw}"}
+        expected = {"exists": True, "customer": {
+            "id": self.customer.id, "customer_code": "C1", "full_name": "Ali"}}
+        # True by exact customer code, by upper-case email (stripped)
+        # and by phone in Persian digits with spaces.
+        for query in ({"customer_code": "C1"},
+                      {"email": "  ALI@EXAMPLE.COM  "},
+                      {"phone": "۰۹۱۲ ۰۰۰ ۰۰۰۰"},
+                      {"phone": "٠٩١٢٠٠٠٠٠٠٠"}):
+            r = c.get("/api/v1/customers/exists/", query, **auth)
+            self.assertEqual(r.status_code, 200, (query, r.data))
+            self.assertEqual(r.data, expected, query)
+            for hidden in ("email", "phone", "company_name", "company"):
+                self.assertNotIn(hidden, r.data["customer"])
+            self.assertNotIn("ali@example.com", str(r.data))
+            self.assertNotIn("09120000000", str(r.data))
+            self.assertNotIn("Acme", str(r.data))
+        # The stored side is normalized too: Persian digits + spaces in
+        # the database match a plain Latin-digit query.
+        self.customer.phone = "۰۹۱۲ ۰۰۰ ۰۰۰۰"
+        self.customer.save()
+        r = c.get("/api/v1/customers/exists/", {"phone": "0912 0000000"}, **auth)
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(r.data, expected)
+        # Absent customer: exists false, customer null, never 404.
+        for query in ({"customer_code": "NOPE"}, {"email": "no@example.com"},
+                      {"phone": "09999999999"}):
+            r = c.get("/api/v1/customers/exists/", query, **auth)
+            self.assertEqual(r.status_code, 200, (query, r.data))
+            self.assertEqual(r.data, {"exists": False, "customer": None}, query)
+        # Missing, empty and multiple lookups are all 400.
+        for query in ({}, {"email": ""}, {"phone": "   "},
+                      {"customer_code": "C1", "email": "ali@example.com"},
+                      {"email": "ali@example.com", "phone": "09120000000"}):
+            r = c.get("/api/v1/customers/exists/", query, **auth)
+            self.assertEqual(r.status_code, 400, (query, r.data))
+            self.assertEqual(r.data["code"], "customer_lookup_invalid", query)
+        # No token is 401; a key without customers.read is 403.
+        r = APIClient().get("/api/v1/customers/exists/", {"customer_code": "C1"})
+        self.assertEqual(r.status_code, 401)
+        role2 = ApiRole.objects.create(name="services-only",
+                                       permissions=["services.read"])
+        raw2 = "flowds_testtoken789"
+        ApiKey.objects.create(name="key2", role=role2,
+                              key_hash=hashlib.sha256(raw2.encode()).hexdigest(),
+                              key_enc=encrypt(raw2))
+        r = APIClient().get("/api/v1/customers/exists/", {"customer_code": "C1"},
+                            HTTP_AUTHORIZATION=f"Bearer {raw2}")
+        self.assertEqual(r.status_code, 403)
+        # Staff JWT has no such method: clean 404, and the customers
+        # list still works for the API key.
+        from rest_framework_simplejwt.tokens import RefreshToken
+        staff = str(RefreshToken.for_user(self.admin).access_token)
+        r = APIClient().get("/api/v1/customers/exists/", {"customer_code": "C1"},
+                            HTTP_AUTHORIZATION=f"Bearer {staff}")
+        self.assertEqual(r.status_code, 404)
+        r = c.get("/api/v1/customers/", **auth)
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(r.data["count"], 1)
+        # Docs/Postman list the method (18 public methods in total).
+        r = self.client.get("/api/v1/api-docs/")
+        paths = [e["path"] for e in r.data["endpoints"]]
+        self.assertEqual(len(paths), 18)
+        self.assertTrue(any(p.startswith("/api/v1/customers/exists/")
+                            for p in paths), paths)
+        self.assertIn("customer_lookup_invalid", str(r.data["errors"]))
+        r = self.client.get("/api/v1/api-docs/postman/")
+        self.assertIn("/api/v1/customers/exists/", r.content.decode())
+
     def test_public_add_traffic_purchase(self):
         service = self.make_service()
         raw = self._api_key(["services.add_traffic"])

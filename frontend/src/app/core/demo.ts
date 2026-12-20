@@ -1,5 +1,5 @@
-import { HttpInterceptorFn, HttpResponse } from '@angular/common/http';
-import { of } from 'rxjs';
+import { HttpErrorResponse, HttpInterceptorFn, HttpResponse } from '@angular/common/http';
+import { of, throwError } from 'rxjs';
 
 /**
  * Demo mode (GitHub Pages): when the panel is served from
@@ -315,9 +315,49 @@ function dashboard(): Record<string, unknown> {
   };
 }
 
+/** Phone comparison form: Persian/Arabic-Indic digits become Latin and
+ *  spaces are dropped, on both the stored value and the query value. */
+function normalizePhone(value: unknown): string {
+  return String(value ?? '')
+    .replace(/[۰-۹٠-٩]/g, (c) => String('۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩'.indexOf(c) % 10))
+    .replace(/\s+/g, '');
+}
+
+function customerExists(params: URLSearchParams): unknown {
+  const given = (['customer_code', 'email', 'phone'] as const)
+    .map((k) => [k, (params.get(k) ?? '').trim()] as const)
+    .filter(([, v]) => v !== '');
+  if (given.length !== 1) {
+    throw new HttpErrorResponse({
+      status: 400, statusText: 'Bad Request',
+      error: {
+        detail: 'Provide exactly one of customer_code, email or phone.',
+        fields: {},
+      },
+    });
+  }
+  const [key, value] = given[0];
+  const found = customers.find((c) => {
+    if (key === 'customer_code') return String(c['customer_code'] ?? '') === value;
+    if (key === 'email') {
+      return String(c['email'] ?? '').trim().toLowerCase() === value.toLowerCase();
+    }
+    return normalizePhone(c['phone']) === normalizePhone(value);
+  });
+  return {
+    exists: !!found,
+    customer: found
+      ? { id: found.id, customer_code: found['customer_code'], full_name: found['full_name'] }
+      : null,
+  };
+}
+
 function handle(method: string, path: string, params: URLSearchParams, body: Record<string, unknown>,
                 authorization = ''): unknown {
   const seg = path.replace(/^\/+|\/+$/g, '');
+  // Customer-exists check (customers.read): exactly one lookup parameter,
+  // minimal fields only — email and phone are never returned.
+  if (method === 'GET' && seg === 'customers/exists') return customerExists(params);
   // Public web-service lists (API key, not the panel token): safe
   // fields only, exactly like the real GET /api/v1/devices|monitors/.
   if (method === 'GET' && /^Bearer flowds_/.test(authorization)) {
@@ -381,8 +421,8 @@ function handle(method: string, path: string, params: URLSearchParams, body: Rec
   }
   if (seg.startsWith('logs/')) return paged(logRows(seg.split('/')[1]), params);
   if (seg === 'api-docs') return { base_url: '/api/v1/', lifecycle: {
-    fa: "شناسه عددی دستگاه و پایشگر که در ساخت سرویس لازم است از لیست دستگاه‌ها (GET /api/v1/devices/) و لیست پایشگرهای ترافیک (GET /api/v1/monitors/) با دسترسی services.read گرفته می‌شود؛ این دو لیست فقط‌خواندنی‌اند و هیچ اطلاعات اتصال یا رازی برنمی‌گردانند. هر سرویس starts_at و ends_at دارد و reset_mode یکی از jalali_monthly (ریست روز اول ماه شمسی)، billing (ریست دقیقاً سر ends_at، با هر طول دوره‌ای) یا none (بدون ریست خودکار) است. تمدید با next_starts_at و next_ends_at دوره بعدی را ثبت می‌کند و موعد ریست یا مسدودی دوره جاری را جابه‌جا نمی‌کند؛ ویرایش ends_at جاری آن موعد را جابه‌جا می‌کند. سر ends_at بدون تمدید ثبت‌شده، سیستم خودش سرویس را در هر سه حالت مسدود می‌کند (expiry_blocked) و تمدید بعد از آن، با جمع‌آوری اول از NfSen، ترافیک را ریست و سرویس را رفع مسدودی می‌کند و دوره جدید از لحظه تمدید شروع می‌شود. مسدودی دستی هرگز با تمدید یا ریست دستی خودکار رفع نمی‌شود، ولی ریست ترافیک روی آن اعمال می‌شود. ریست دستی فقط از داخل پنل مدیریت انجام می‌شود و متد وب‌سرویسی ندارد. وضعیت‌ها active و limited و blocked و inactive و ended و deleted هستند؛ ended فقط دستی یا با متد پایان‌یافته کردن ساخته می‌شود، شل جمع‌آوری سرویس را اجرا می‌کند و فقط با موفقیت آن deleted می‌شود و در خطا ended می‌ماند تا دوباره تلاش شود. پاک‌شده‌ها در لیست پیش‌فرض نیستند و با فیلتر status=deleted دیده می‌شوند. جمع‌آوری ترافیک برای blocked و ended و deleted و inactive انجام نمی‌شود و برای limited انجام می‌شود. در لحظه هر ریست، اول از NfSen جمع‌آوری و مبنا ثبت می‌شود و بعد ریست اعمال می‌شود؛ اگر NfSen پاسخ ندهد یا ردیفی نباشد ریست به نوبت بعدی موکول می‌شود، تمدید ثبت‌شده در انتظار می‌ماند و هیچ مبنای حدسی ساخته نمی‌شود. مصرف و باقی‌مانده جدا گزارش می‌شوند: used_bytes و used_display برای مصرف و remaining_bytes و remaining_display برای باقی‌مانده. فیلد reset_monthly فقط نام قدیمی سازگاری است و همیشه با reset_mode همگام است؛ در درخواست‌های جدید فقط reset_mode بفرستید.",
-    en: "The numeric device and monitor ids needed to create a service come from the device list (GET /api/v1/devices/) and the traffic monitor list (GET /api/v1/monitors/) with the services.read permission; both lists are read-only and return no connection details or secrets. Every service has starts_at and ends_at, and reset_mode is jalali_monthly (reset on the 1st of the Jalali month), billing (reset exactly at ends_at, whatever the period length) or none (never auto-reset). A renewal registers the next period with next_starts_at and next_ends_at and never moves the current due reset or block; editing the current ends_at does move that due moment. At ends_at with no registered renewal the system itself blocks the service in all three modes (expiry_blocked), and a renewal after that collects from NfSen first, resets the traffic, unblocks the service and starts the new period at the renewal moment. A manual block is never lifted automatically by a renewal or a manual reset, although the traffic reset still applies to it. Manual reset is available only inside the admin panel; the web service has no method for it. The statuses are active, limited, blocked, inactive, ended and deleted; ended is created only manually or through the end method, runs the teardown shell, and becomes deleted only on shell success, staying ended on failure so it can be retried. Deleted services are excluded from the default list and reachable with status=deleted. Traffic is not collected for blocked, ended, deleted or inactive services, and limited services do collect. At every reset moment the system collects from NfSen and records the baseline first and only then resets; if NfSen does not answer or has no row, the reset is postponed to the next tick, a registered renewal stays pending, and no baseline is ever guessed. Used and remaining traffic are reported separately: used_bytes and used_display for usage, remaining_bytes and remaining_display for what is left. The reset_monthly field is only a legacy compatibility alias kept in sync with reset_mode; send only reset_mode in new requests.",
+    fa: "شناسه عددی دستگاه و پایشگر که در ساخت سرویس لازم است از لیست دستگاه‌ها (GET /api/v1/devices/) و لیست پایشگرهای ترافیک (GET /api/v1/monitors/) با دسترسی services.read گرفته می‌شود؛ این دو لیست فقط‌خواندنی‌اند و هیچ اطلاعات اتصال یا رازی برنمی‌گردانند. reset_mode یکی از jalali_monthly (ریست روز اول ماه شمسی)، billing (ریست دقیقاً سر ends_at، با هر طول دوره‌ای) یا none (بدون ریست خودکار) است. فقط در billing هر دو تاریخ starts_at و ends_at الزامی‌اند؛ در jalali_monthly و none هر دو تاریخ اختیاری‌اند و ends_at می‌تواند خالی باشد و اگر خالی باشد مسدودی خودکار پایان دوره وجود ندارد؛ اگر ends_at ثبت شده باشد در هر سه حالت سر ends_at مسدودی خودکار اعمال می‌شود. تمدید با next_starts_at و next_ends_at دوره بعدی را ثبت می‌کند و موعد ریست یا مسدودی دوره جاری را جابه‌جا نمی‌کند؛ ویرایش ends_at جاری آن موعد را جابه‌جا می‌کند. سر ends_at بدون تمدید ثبت‌شده، سیستم خودش سرویس را در هر سه حالت مسدود می‌کند (expiry_blocked) و تمدید بعد از آن، با جمع‌آوری اول از NfSen، ترافیک را ریست و سرویس را رفع مسدودی می‌کند و دوره جدید از لحظه تمدید شروع می‌شود. مسدودی دستی هرگز با تمدید یا ریست دستی خودکار رفع نمی‌شود، ولی ریست ترافیک روی آن اعمال می‌شود. ریست دستی فقط از داخل پنل مدیریت انجام می‌شود و متد وب‌سرویسی ندارد. وضعیت‌ها active و limited و blocked و inactive و ended و deleted هستند؛ ended فقط دستی یا با متد پایان‌یافته کردن ساخته می‌شود، شل جمع‌آوری سرویس را اجرا می‌کند و فقط با موفقیت آن deleted می‌شود و در خطا ended می‌ماند تا دوباره تلاش شود. پاک‌شده‌ها در لیست پیش‌فرض نیستند و با فیلتر status=deleted دیده می‌شوند. جمع‌آوری ترافیک برای blocked و ended و deleted و inactive انجام نمی‌شود و برای limited انجام می‌شود. در لحظه هر ریست، اول از NfSen جمع‌آوری و مبنا ثبت می‌شود و بعد ریست اعمال می‌شود؛ اگر NfSen پاسخ ندهد یا ردیفی نباشد ریست به نوبت بعدی موکول می‌شود، تمدید ثبت‌شده در انتظار می‌ماند و هیچ مبنای حدسی ساخته نمی‌شود. مصرف و باقی‌مانده جدا گزارش می‌شوند: used_bytes و used_display برای مصرف و remaining_bytes و remaining_display برای باقی‌مانده. فیلد reset_monthly فقط نام قدیمی سازگاری است و همیشه با reset_mode همگام است؛ در درخواست‌های جدید فقط reset_mode بفرستید.",
+    en: "The numeric device and monitor ids needed to create a service come from the device list (GET /api/v1/devices/) and the traffic monitor list (GET /api/v1/monitors/) with the services.read permission; both lists are read-only and return no connection details or secrets. reset_mode is jalali_monthly (reset on the 1st of the Jalali month), billing (reset exactly at ends_at, whatever the period length) or none (never auto-reset). Only billing requires both starts_at and ends_at; in jalali_monthly and none both dates are optional and ends_at may be empty, and an empty ends_at means no automatic expiry block; if ends_at is set, the automatic block at ends_at applies in all three modes. A renewal registers the next period with next_starts_at and next_ends_at and never moves the current due reset or block; editing the current ends_at does move that due moment. At ends_at with no registered renewal the system itself blocks the service in all three modes (expiry_blocked), and a renewal after that collects from NfSen first, resets the traffic, unblocks the service and starts the new period at the renewal moment. A manual block is never lifted automatically by a renewal or a manual reset, although the traffic reset still applies to it. Manual reset is available only inside the admin panel; the web service has no method for it. The statuses are active, limited, blocked, inactive, ended and deleted; ended is created only manually or through the end method, runs the teardown shell, and becomes deleted only on shell success, staying ended on failure so it can be retried. Deleted services are excluded from the default list and reachable with status=deleted. Traffic is not collected for blocked, ended, deleted or inactive services, and limited services do collect. At every reset moment the system collects from NfSen and records the baseline first and only then resets; if NfSen does not answer or has no row, the reset is postponed to the next tick, a registered renewal stays pending, and no baseline is ever guessed. Used and remaining traffic are reported separately: used_bytes and used_display for usage, remaining_bytes and remaining_display for what is left. The reset_monthly field is only a legacy compatibility alias kept in sync with reset_mode; send only reset_mode in new requests.",
   } };
   if (seg.startsWith('reports/') || seg === 'api-docs/postman') {
     return new Blob([JSON.stringify({ demo: true, report: seg }, null, 2)], { type: 'application/json' });
@@ -515,7 +555,14 @@ export const demoInterceptor: HttpInterceptorFn = (req, next) => {
   const params = new URLSearchParams(url.search);
   req.params.keys().forEach((k) => params.set(k, req.params.get(k) ?? ''));
   const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
-  const result = handle(req.method, path, params, body,
-    req.headers.get('Authorization') ?? '');
-  return of(new HttpResponse({ status: 200, body: result, url: req.url }));
+  try {
+    const result = handle(req.method, path, params, body,
+      req.headers.get('Authorization') ?? '');
+    return of(new HttpResponse({ status: 200, body: result, url: req.url }));
+  } catch (err) {
+    // A handler may reject the request (e.g. the customer-exists 400);
+    // surface it as a real HTTP error, not a 200.
+    if (err instanceof HttpErrorResponse) return throwError(() => err);
+    throw err;
+  }
 };
