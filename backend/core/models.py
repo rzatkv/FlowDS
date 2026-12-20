@@ -125,6 +125,8 @@ class DeviceOperations(models.Model):
     limit_shell = models.ForeignKey(Shell, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     unblock_shell = models.ForeignKey(Shell, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     unlimit_shell = models.ForeignKey(Shell, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    # Teardown shell run when a service is ended (جمع‌آوری سرویس از دستگاه).
+    ended_shell = models.ForeignKey(Shell, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
 
 
 class Execution(models.Model):
@@ -176,7 +178,9 @@ class Customer(TimeStamped):
 class Service(TimeStamped):
     INTERFACE_TYPES = [("Port-channel", "Port-channel"), ("vlan", "vlan"), ("Ethernet", "Ethernet")]
     CALC = [("download", "download"), ("upload", "upload"), ("both", "both")]
-    STATUS = [("active", "active"), ("limited", "limited"), ("blocked", "blocked"), ("inactive", "inactive")]
+    STATUS = [("active", "active"), ("limited", "limited"), ("blocked", "blocked"),
+              ("inactive", "inactive"), ("ended", "ended"), ("deleted", "deleted")]
+    RESET_MODES = [("jalali_monthly", "jalali_monthly"), ("billing", "billing"), ("none", "none")]
     service_code = models.CharField(max_length=128, unique=True)
     server_name = models.CharField(max_length=255)
     ip_addresses = models.TextField(blank=True)
@@ -191,8 +195,30 @@ class Service(TimeStamped):
     monitor = models.ForeignKey(Monitor, on_delete=models.PROTECT, related_name="services")
     customer = models.ForeignKey(Customer, null=True, blank=True, on_delete=models.SET_NULL, related_name="services")
     reset_monthly = models.BooleanField(default=True)
+    # Traffic reset period: Jalali calendar month, the customer's billing
+    # period (starts_at..ends_at), or never. reset_monthly stays as a
+    # synced compatibility alias (True only for jalali_monthly).
+    reset_mode = models.CharField(max_length=16, choices=RESET_MODES, default="jalali_monthly")
     status = models.CharField(max_length=16, choices=STATUS, default="active")
     period_start = models.DateField(null=True, blank=True)
+    # Current service period. ends_at null = no expiry auto-block.
+    starts_at = models.DateTimeField(null=True, blank=True)
+    ends_at = models.DateTimeField(null=True, blank=True)
+    # Pending renewal: next period registered ahead of time. Registering it
+    # never moves the current due moment; it is applied AT ends_at.
+    next_starts_at = models.DateTimeField(null=True, blank=True)
+    next_ends_at = models.DateTimeField(null=True, blank=True)
+    # True only when the system itself blocked the service at ends_at
+    # (a manual block is never auto-restored by a renewal).
+    expiry_blocked = models.BooleanField(default=False)
+    # Collection accounting anchor: usage counts from this moment. NfSen is
+    # date-granular, so baseline_bytes is the cumulative counter (from the
+    # anchor's local date) snapshot taken when the anchor moved mid-period;
+    # used = cumulative - baseline, floored at 0. last_cumulative_bytes is
+    # the newest cumulative seen, the fallback snapshot source.
+    period_anchor_at = models.DateTimeField(null=True, blank=True)
+    baseline_bytes = models.BigIntegerField(default=0)
+    last_cumulative_bytes = models.BigIntegerField(default=0)
 
     @property
     def total_bytes(self):

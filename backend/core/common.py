@@ -225,7 +225,8 @@ def restore_service(service):
     execution = run_shell_execution(service.device, shell, operation, service=service)
     if _shell_ok(execution):
         service.status = "active"
-        service.save(update_fields=["status", "updated_at"])
+        service.expiry_blocked = False
+        service.save(update_fields=["status", "expiry_blocked", "updated_at"])
     return execution
 
 
@@ -239,7 +240,9 @@ def control_service(service, action):
     execution = run_shell_execution(service.device, shell, action, service=service)
     if _shell_ok(execution):
         service.status = "limited" if action == "limit" else "blocked"
-        service.save(update_fields=["status", "updated_at"])
+        if action == "block":
+            service.expiry_blocked = False  # manual block: never auto-restored
+        service.save(update_fields=["status", "expiry_blocked", "updated_at"])
     return execution
 
 

@@ -10,6 +10,7 @@ from .common import (_shell_ok, log, run_initial_or_delete, run_shell_execution,
                      restore_service, control_service)
 from .messages import error_response
 from .models import ApiKey, Customer, Service, TrafficPurchase
+from .periods import end_service, renew_service
 from .pagination import StandardPagination
 from .serializers import (CustomerSerializer, ExecutionSerializer, ServiceSerializer,
                           TrafficPurchaseSerializer)
@@ -110,6 +111,8 @@ class PublicServicesView(PublicView):
             qs = qs.filter(customer__customer_code=request.query_params["customer"])
         if request.query_params.get("status"):
             qs = qs.filter(status=request.query_params["status"])
+        else:
+            qs = qs.exclude(status="deleted")
         return self.paginate(request, qs, ServiceSerializer)
 
     def post(self, request):
@@ -148,7 +151,7 @@ class PublicAddTrafficView(PublicView):
         amount, error_field = parse_traffic_amount(request.data)
         if error_field:
             return error_response(request, "traffic_amount_invalid", 400, field=error_field)
-        if service.status == "blocked":
+        if service.status in ("blocked", "ended", "deleted"):
             return error_response(request, "service_blocked", 400)
         purchase = TrafficPurchase.objects.create(
             service=service, customer=service.customer, bytes=amount,
@@ -215,7 +218,8 @@ class _PublicControlView(PublicView):
             execution = run_shell_execution(service.device, shell, self.action, service=service)
             if _shell_ok(execution):
                 service.status = "active"
-                service.save(update_fields=["status", "updated_at"])
+                service.expiry_blocked = False
+                service.save(update_fields=["status", "expiry_blocked", "updated_at"])
         log("api", request.api_key.name, f"{self.action} {service.server_name}", execution.status, request)
         return Response({"service_code": service.service_code, "status": service.status,
                          "execution_status": execution.status})
@@ -235,3 +239,56 @@ class PublicUnlimitServiceView(_PublicControlView):
 
 class PublicUnblockServiceView(_PublicControlView):
     action = "unblock"
+
+
+class PublicRenewServiceView(PublicView):
+    """Register the next period (renewal) or apply it if already expired.
+
+    Body: {next_starts_at, next_ends_at} ISO datetimes. Registering a
+    renewal never moves the current due reset/block at ends_at.
+    """
+    required_api_permission = "services.write"
+
+    def post(self, request, service_code):
+        from django.utils.dateparse import parse_datetime
+        service = get_object_or_404(Service, service_code=service_code)
+        starts = parse_datetime(str(request.data.get("next_starts_at") or "")) \
+            if request.data.get("next_starts_at") else None
+        ends = parse_datetime(str(request.data.get("next_ends_at") or "")) \
+            if request.data.get("next_ends_at") else None
+        if request.data.get("next_starts_at") and starts is None:
+            return error_response(request, "invalid_date", 400, field="next_starts_at")
+        if request.data.get("next_ends_at") and ends is None:
+            return error_response(request, "invalid_date", 400, field="next_ends_at")
+        if starts is not None and timezone.is_naive(starts):
+            starts = timezone.make_aware(starts, timezone.get_current_timezone())
+        if ends is not None and timezone.is_naive(ends):
+            ends = timezone.make_aware(ends, timezone.get_current_timezone())
+        try:
+            result, _ = renew_service(service, starts, ends)
+        except ValueError as exc:
+            return error_response(request, "validation_error", 400, field=str(exc))
+        log("api", request.api_key.name, f"renew {service.server_name}", result, request)
+        data = ServiceSerializer(service).data
+        data["renewal"] = result
+        return Response(data)
+
+
+class PublicEndServiceView(PublicView):
+    """End a service: teardown shell runs, success -> status deleted."""
+    required_api_permission = "services.control"
+
+    def post(self, request, service_code):
+        service = get_object_or_404(Service, service_code=service_code)
+        try:
+            execution = end_service(service)
+        except ValueError:
+            return error_response(request, "validation_error", 400, field="status")
+        log("api", request.api_key.name, f"end {service.server_name}",
+            execution.status, request)
+        body = {"service_code": service.service_code, "status": service.status,
+                "execution_status": execution.status}
+        if execution.status == "failed":
+            body["detail"] = execution.error or execution.log
+            return Response(body, status=status.HTTP_400_BAD_REQUEST)
+        return Response(body)

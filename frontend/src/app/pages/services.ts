@@ -2,6 +2,7 @@ import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Api, ApiError, Paged, Toasts } from '../core/api';
 import { I18n } from '../core/i18n';
+import { panelWallTimeToUtcMs } from '../core/jalali';
 import { Icon } from '../shared/icon';
 import { DatePicker } from '../shared/date-picker';
 import { ChartCard, ChartKind, ConfirmDelete, Modal, Pager } from '../shared/ui';
@@ -27,6 +28,12 @@ interface ServiceItem {
   customer_name?: string | null;
   customer_code?: string | null;
   reset_monthly: boolean;
+  reset_mode?: string;
+  starts_at?: string | null;
+  ends_at?: string | null;
+  next_starts_at?: string | null;
+  next_ends_at?: string | null;
+  expiry_blocked?: boolean;
   status: string;
   used_bytes: number;
   remaining_bytes: number;
@@ -49,6 +56,39 @@ interface ChartData {
 }
 
 
+interface DateTimeParts { date: string; hour: number; minute: number }
+
+const pad2 = (n: number): string => String(n).padStart(2, '0');
+
+/** Tehran wall-clock date + time of an ISO instant (naive = Tehran wall). */
+function tehranParts(iso: string | null | undefined): DateTimeParts | null {
+  if (!iso) return null;
+  const naive = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})/.exec(iso);
+  if (naive && !/(Z|[+-]\d{2}:?\d{2})$/i.test(iso.trim())) {
+    return { date: naive[1], hour: Number(naive[2]) % 24, minute: Number(naive[3]) };
+  }
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Tehran', hourCycle: 'h23',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit',
+  }).formatToParts(d);
+  const get = (t: string): string => parts.find((x) => x.type === t)?.value ?? '00';
+  return {
+    date: `${get('year')}-${get('month')}-${get('day')}`,
+    hour: Number(get('hour')) % 24,
+    minute: Number(get('minute')),
+  };
+}
+
+/** UTC ISO instant for a Tehran date + time picked in the panel. */
+function partsToIso(parts: DateTimeParts): string | null {
+  if (!parts.date) return null;
+  const ms = panelWallTimeToUtcMs(`${parts.date}T${pad2(parts.hour)}:${pad2(parts.minute)}:00`);
+  return Number.isNaN(ms) ? null : new Date(ms).toISOString();
+}
+
 const PAGE_SIZE = 20;
 const UNIT_BYTES = { GiB: 1024 ** 3 };
 const INTERFACE_NAME_RE = /^[0-9]+([/.][0-9]+)*$/;
@@ -58,7 +98,7 @@ const ENGLISH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 @Component({
   selector: 'app-services-page',
   standalone: true,
-  imports: [FormsModule, Icon, Modal, ConfirmDelete, Pager ],
+  imports: [FormsModule, Icon, Modal, ConfirmDelete, Pager, DatePicker ],
   template: `
     <div class="page">
       <div class="page-head">
@@ -82,6 +122,8 @@ const ENGLISH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
             <option value="limited">{{ i18n.t('محدودشده', 'Limited') }}</option>
             <option value="blocked">{{ i18n.t('مسدود', 'Blocked') }}</option>
             <option value="inactive">{{ i18n.t('غیرفعال', 'Inactive') }}</option>
+            <option value="ended">{{ i18n.t('پایان‌یافته', 'Ended') }}</option>
+            <option value="deleted">{{ i18n.t('پاک‌شده', 'Deleted') }}</option>
           </select>
           <select class="input" [(ngModel)]="deviceFilter" (ngModelChange)="onFilterChange()"
                   [attr.aria-label]="i18n.t('دستگاه', 'Device')">
@@ -120,6 +162,8 @@ const ENGLISH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
                 <th>{{ i18n.t('پهنای باند', 'Bandwidth') }}</th>
                 <th>{{ i18n.t('ترافیک ماهیانه', 'Monthly traffic') }}</th>
                 <th>{{ i18n.t('مصرف‌شده / باقی‌مانده', 'Used / remaining') }}</th>
+                <th>{{ i18n.t('شروع سرویس', 'Service start') }}</th>
+                <th>{{ i18n.t('پایان سرویس', 'Service end') }}</th>
                 <th>{{ i18n.t('وضعیت', 'Status') }}</th>
                 <th>{{ i18n.t('دستگاه / پایشگر', 'Device / monitor') }}</th>
                 <th>{{ i18n.d('operations') }}</th>
@@ -149,6 +193,8 @@ const ENGLISH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
                     </div>
                     <span class="usage-pct">{{ i18n.num(pctText(s)) }}{{ i18n.t('٪', '%') }}</span>
                   </td>
+                  <td style="white-space:nowrap">{{ i18n.date(s.starts_at) }}</td>
+                  <td style="white-space:nowrap">{{ i18n.date(s.ends_at) }}</td>
                   <td><span class="badge" [class]="statusClass(s.status)">{{ statusLabel(s.status) }}</span></td>
                   <td>
                     <div>{{ deviceLabel(s) || '—' }}</div>
@@ -169,6 +215,20 @@ const ENGLISH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
                               [attr.aria-label]="i18n.d('remove')" [title]="i18n.d('remove')">
                         <app-icon name="trash" [size]="17" />
                       </button>
+                      @if (s.status !== 'deleted' && s.status !== 'ended') {
+                        <button type="button" class="btn btn-sm" (click)="openRenew(s)">
+                          <app-icon name="refresh" [size]="16" />{{ i18n.t('تمدید', 'Renew') }}
+                        </button>
+                      }
+                      @if (s.status === 'ended') {
+                        <button type="button" class="btn btn-sm" (click)="openEnd(s)">
+                          <app-icon name="refresh" [size]="16" />{{ i18n.t('تلاش دوباره', 'Retry') }}
+                        </button>
+                      } @else if (s.status !== 'deleted') {
+                        <button type="button" class="btn btn-sm btn-danger" (click)="openEnd(s)">
+                          <app-icon name="block" [size]="16" />{{ i18n.t('پایان‌یافته', 'End service') }}
+                        </button>
+                      }
                     </div>
                   </td>
                 </tr>
@@ -284,11 +344,53 @@ const ENGLISH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
           @if (err('ip_addresses')) { <span class="field-error">{{ err('ip_addresses') }}</span> }
         </div>
 
-        <label class="check" style="margin-top:16px">
-          <input type="checkbox" [(ngModel)]="form.reset_monthly">
-          {{ i18n.t('ریست ترافیک در پایان ماه', 'Reset traffic at the end of the month') }}
-        </label>
-        @if (err('reset_monthly')) { <p class="field-error">{{ err('reset_monthly') }}</p> }
+        <div class="form-grid" style="margin-top:16px">
+          <div class="field">
+            <label>{{ i18n.t('دوره ریست ترافیک', 'Traffic reset period') }}</label>
+            <select class="input" [(ngModel)]="form.reset_mode" [class.invalid]="err('reset_mode')">
+              <option value="jalali_monthly">{{ i18n.t('دوره ماهانه شمسی', 'Jalali monthly period') }}</option>
+              <option value="billing">{{ i18n.t('دوره پرداخت مشتری', 'Customer billing period') }}</option>
+              <option value="none">{{ i18n.t('بدون ریست', 'No reset') }}</option>
+            </select>
+            @if (err('reset_mode')) { <span class="field-error">{{ err('reset_mode') }}</span> }
+          </div>
+          <div class="field">
+            <label>{{ i18n.t('شروع سرویس', 'Service start') }}</label>
+            <app-date-picker [value]="form.starts_date" (valueChange)="form.starts_date = $event"
+                             [label]="i18n.t('شروع سرویس', 'Service start')"
+                             [invalid]="!!err('starts_at')"></app-date-picker>
+            <div dir="ltr" style="display:flex;gap:8px;align-items:center;font-family:'Vazirmatn Variable',Vazirmatn,sans-serif">
+              <select class="input" style="flex:1;min-width:0" [(ngModel)]="form.starts_hour"
+                      [attr.aria-label]="i18n.t('ساعت', 'Hour')">
+                @for (h of hours; track h) { <option [ngValue]="h">{{ pad2(h) }}</option> }
+              </select>
+              <span aria-hidden="true">:</span>
+              <select class="input" style="flex:1;min-width:0" [(ngModel)]="form.starts_minute"
+                      [attr.aria-label]="i18n.t('دقیقه', 'Minute')">
+                @for (m of minutes; track m) { <option [ngValue]="m">{{ pad2(m) }}</option> }
+              </select>
+            </div>
+            @if (err('starts_at')) { <span class="field-error">{{ err('starts_at') }}</span> }
+          </div>
+          <div class="field">
+            <label>{{ i18n.t('پایان سرویس', 'Service end') }}</label>
+            <app-date-picker [value]="form.ends_date" (valueChange)="form.ends_date = $event"
+                             [label]="i18n.t('پایان سرویس', 'Service end')"
+                             [invalid]="!!err('ends_at')"></app-date-picker>
+            <div dir="ltr" style="display:flex;gap:8px;align-items:center;font-family:'Vazirmatn Variable',Vazirmatn,sans-serif">
+              <select class="input" style="flex:1;min-width:0" [(ngModel)]="form.ends_hour"
+                      [attr.aria-label]="i18n.t('ساعت', 'Hour')">
+                @for (h of hours; track h) { <option [ngValue]="h">{{ pad2(h) }}</option> }
+              </select>
+              <span aria-hidden="true">:</span>
+              <select class="input" style="flex:1;min-width:0" [(ngModel)]="form.ends_minute"
+                      [attr.aria-label]="i18n.t('دقیقه', 'Minute')">
+                @for (m of minutes; track m) { <option [ngValue]="m">{{ pad2(m) }}</option> }
+              </select>
+            </div>
+            @if (err('ends_at')) { <span class="field-error">{{ err('ends_at') }}</span> }
+          </div>
+        </div>
         @if (err('non_field_errors')) {
           <p class="field-error" style="margin-top:14px">{{ err('non_field_errors') }}</p>
         }
@@ -340,6 +442,83 @@ const ENGLISH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
         </div>
       </app-modal>
 
+      <app-modal [open]="renewOpen()" (close)="renewOpen.set(false)"
+                 [title]="i18n.t('تمدید سرویس', 'Renew service')">
+        @if (renewTarget(); as s) {
+          <p class="muted" style="margin-top:0">
+            <span class="mono" dir="ltr">{{ s.server_name }}</span>
+            ({{ i18n.t('شناسه سرویس', 'Service code') }}:
+            <span class="mono" dir="ltr">{{ s.service_code }}</span>)
+          </p>
+        }
+        <div class="form-grid">
+          <div class="field">
+            <label>{{ i18n.t('شروع دوره بعد', 'Next period start') }}</label>
+            <app-date-picker [value]="renewForm.starts_date" (valueChange)="renewForm.starts_date = $event"
+                             [label]="i18n.t('شروع دوره بعد', 'Next period start')"
+                             [invalid]="!!renewErr('next_starts_at')"></app-date-picker>
+            <div dir="ltr" style="display:flex;gap:8px;align-items:center;font-family:'Vazirmatn Variable',Vazirmatn,sans-serif">
+              <select class="input" style="flex:1;min-width:0" [(ngModel)]="renewForm.starts_hour"
+                      [attr.aria-label]="i18n.t('ساعت', 'Hour')">
+                @for (h of hours; track h) { <option [ngValue]="h">{{ pad2(h) }}</option> }
+              </select>
+              <span aria-hidden="true">:</span>
+              <select class="input" style="flex:1;min-width:0" [(ngModel)]="renewForm.starts_minute"
+                      [attr.aria-label]="i18n.t('دقیقه', 'Minute')">
+                @for (m of minutes; track m) { <option [ngValue]="m">{{ pad2(m) }}</option> }
+              </select>
+            </div>
+            @if (renewErr('next_starts_at')) { <span class="field-error">{{ renewErr('next_starts_at') }}</span> }
+          </div>
+          <div class="field">
+            <label>{{ i18n.t('پایان دوره بعد', 'Next period end') }}</label>
+            <app-date-picker [value]="renewForm.ends_date" (valueChange)="renewForm.ends_date = $event"
+                             [label]="i18n.t('پایان دوره بعد', 'Next period end')"
+                             [invalid]="!!renewErr('next_ends_at')"></app-date-picker>
+            <div dir="ltr" style="display:flex;gap:8px;align-items:center;font-family:'Vazirmatn Variable',Vazirmatn,sans-serif">
+              <select class="input" style="flex:1;min-width:0" [(ngModel)]="renewForm.ends_hour"
+                      [attr.aria-label]="i18n.t('ساعت', 'Hour')">
+                @for (h of hours; track h) { <option [ngValue]="h">{{ pad2(h) }}</option> }
+              </select>
+              <span aria-hidden="true">:</span>
+              <select class="input" style="flex:1;min-width:0" [(ngModel)]="renewForm.ends_minute"
+                      [attr.aria-label]="i18n.t('دقیقه', 'Minute')">
+                @for (m of minutes; track m) { <option [ngValue]="m">{{ pad2(m) }}</option> }
+              </select>
+            </div>
+            @if (renewErr('next_ends_at')) { <span class="field-error">{{ renewErr('next_ends_at') }}</span> }
+          </div>
+        </div>
+        @if (renewErr('non_field_errors')) {
+          <p class="field-error" style="margin-top:14px">{{ renewErr('non_field_errors') }}</p>
+        }
+        <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:20px;flex-wrap:wrap">
+          <button type="button" class="btn" (click)="renewOpen.set(false)">{{ i18n.d('cancel') }}</button>
+          <button type="button" class="btn btn-primary" [disabled]="renewSaving()" (click)="saveRenew()">
+            <app-icon name="refresh" [size]="18" />{{ i18n.t('تمدید', 'Renew') }}
+          </button>
+        </div>
+      </app-modal>
+
+      <app-modal [open]="ending() !== null" (close)="ending.set(null)"
+                 [title]="i18n.t('پایان‌یافته', 'End service')">
+        @if (ending(); as s) {
+          <p class="muted" style="margin-top:0">
+            <span class="mono" dir="ltr">{{ s.server_name }}</span>
+            ({{ i18n.t('شناسه سرویس', 'Service code') }}:
+            <span class="mono" dir="ltr">{{ s.service_code }}</span>)
+          </p>
+        }
+        <p>{{ i18n.t('شل جمع‌آوری سرویس روی دستگاه اجرا می‌شود. در صورت موفقیت، سرویس پاک می‌شود.', 'The service teardown shell will run on the device. If it succeeds, the service will be deleted.') }}</p>
+        @if (endError()) { <p class="field-error">{{ endError() }}</p> }
+        <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:20px;flex-wrap:wrap">
+          <button type="button" class="btn" (click)="ending.set(null)">{{ i18n.d('cancel') }}</button>
+          <button type="button" class="btn btn-danger" [disabled]="endBusy()" (click)="confirmEnd()">
+            <app-icon name="block" [size]="18" />{{ ending()?.status === 'ended' ? i18n.t('تلاش دوباره', 'Retry') : i18n.t('پایان‌یافته', 'End service') }}
+          </button>
+        </div>
+      </app-modal>
+
       <app-confirm-delete [open]="deleting() !== null" [expected]="deleting()?.server_name ?? ''"
                           [busy]="deletingBusy()" (close)="deleting.set(null)" (confirm)="confirmDelete()" />
     </div>`,
@@ -366,6 +545,17 @@ export class ServicesPage {
   trafficErrors = signal<Record<string, string[]>>({});
   deleting = signal<ServiceItem | null>(null);
   deletingBusy = signal(false);
+  renewOpen = signal(false);
+  renewTarget = signal<ServiceItem | null>(null);
+  renewSaving = signal(false);
+  renewErrors = signal<Record<string, string[]>>({});
+  ending = signal<ServiceItem | null>(null);
+  endBusy = signal(false);
+  endError = signal('');
+
+  readonly hours = Array.from({ length: 24 }, (_, i) => i);
+  readonly minutes = Array.from({ length: 60 }, (_, i) => i);
+  readonly pad2 = pad2;
 
   search = '';
   status = '';
@@ -386,9 +576,15 @@ export class ServicesPage {
     device: null as number | null,
     monitor: null as number | null,
     customer: null as number | null,
-    reset_monthly: false,
+    reset_mode: 'jalali_monthly',
+    starts_date: '', starts_hour: 0, starts_minute: 0,
+    ends_date: '', ends_hour: 0, ends_minute: 0,
   };
   trafficForm = { amount: null as number | null, note: '' };
+  renewForm = {
+    starts_date: '', starts_hour: 0, starts_minute: 0,
+    ends_date: '', ends_hour: 0, ends_minute: 0,
+  };
 
   private searchTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -407,6 +603,7 @@ export class ServicesPage {
 
   err(field: string): string | undefined { return this.errors()[field]?.[0]; }
   trafficErr(field: string): string | undefined { return this.trafficErrors()[field]?.[0]; }
+  renewErr(field: string): string | undefined { return this.renewErrors()[field]?.[0]; }
 
   load(): void {
     this.loading.set(true);
@@ -475,6 +672,8 @@ export class ServicesPage {
       case 'limited': return this.i18n.t('محدود شده', 'Limited');
       case 'blocked': return this.i18n.t('مسدود شده', 'Blocked');
       case 'inactive': return this.i18n.t('غیرفعال', 'Inactive');
+      case 'ended': return this.i18n.t('پایان‌یافته', 'Ended');
+      case 'deleted': return this.i18n.t('پاک‌شده', 'Deleted');
       default: return status;
     }
   }
@@ -484,6 +683,7 @@ export class ServicesPage {
       case 'active': return 'badge ok';
       case 'limited': return 'badge warn';
       case 'blocked': return 'badge bad';
+      case 'ended': return 'badge warn';
       default: return 'badge';
     }
   }
@@ -514,7 +714,9 @@ export class ServicesPage {
       device: null,
       monitor: null,
       customer: null,
-      reset_monthly: false,
+      reset_mode: 'jalali_monthly',
+      starts_date: '', starts_hour: 0, starts_minute: 0,
+      ends_date: '', ends_hour: 0, ends_minute: 0,
     };
     this.errors.set({});
     this.formOpen.set(true);
@@ -536,7 +738,13 @@ export class ServicesPage {
       device: s.device,
       monitor: s.monitor,
       customer: s.customer,
-      reset_monthly: s.reset_monthly,
+      reset_mode: s.reset_mode ?? (s.reset_monthly ? 'jalali_monthly' : 'none'),
+      starts_date: tehranParts(s.starts_at)?.date ?? '',
+      starts_hour: tehranParts(s.starts_at)?.hour ?? 0,
+      starts_minute: tehranParts(s.starts_at)?.minute ?? 0,
+      ends_date: tehranParts(s.ends_at)?.date ?? '',
+      ends_hour: tehranParts(s.ends_at)?.hour ?? 0,
+      ends_minute: tehranParts(s.ends_at)?.minute ?? 0,
     };
     this.errors.set({});
     this.formOpen.set(true);
@@ -575,6 +783,21 @@ export class ServicesPage {
     if (this.form.monitor === null) {
       local['monitor'] = [this.i18n.t('سرور پایشگر ترافیک را انتخاب کنید.', 'Choose a traffic monitor server.')];
     }
+    const startsAt = partsToIso({
+      date: this.form.starts_date, hour: this.form.starts_hour, minute: this.form.starts_minute,
+    });
+    const endsAt = partsToIso({
+      date: this.form.ends_date, hour: this.form.ends_hour, minute: this.form.ends_minute,
+    });
+    if (this.form.reset_mode === 'billing' && !startsAt) {
+      local['starts_at'] = [this.i18n.t('شروع سرویس برای دوره پرداخت مشتری الزامی است.', 'Service start is required for the customer billing period.')];
+    }
+    if (this.form.reset_mode === 'billing' && !endsAt) {
+      local['ends_at'] = [this.i18n.t('پایان سرویس برای دوره پرداخت مشتری الزامی است.', 'Service end is required for the customer billing period.')];
+    }
+    if (startsAt && endsAt && Date.parse(endsAt) <= Date.parse(startsAt)) {
+      local['ends_at'] = [this.i18n.t('پایان سرویس باید بعد از شروع سرویس باشد.', 'Service end must be after service start.')];
+    }
     if (Object.keys(local).length) { this.errors.set(local); return; }
 
     const payload = {
@@ -590,7 +813,9 @@ export class ServicesPage {
       device: this.form.device,
       monitor: this.form.monitor,
       customer: this.form.customer,
-      reset_monthly: this.form.reset_monthly,
+      reset_mode: this.form.reset_mode,
+      starts_at: startsAt,
+      ends_at: endsAt,
     };
     const isCreate = this.formId === null;
     this.saving.set(true);
@@ -666,6 +891,90 @@ export class ServicesPage {
       error: (e: unknown) => {
         this.trafficSaving.set(false);
         this.trafficErrors.set((e as ApiError).fields ?? {});
+      },
+    });
+  }
+
+  openRenew(s: ServiceItem): void {
+    this.renewTarget.set(s);
+    const start = tehranParts(s.ends_at) ?? tehranParts(new Date().toISOString());
+    this.renewForm = {
+      starts_date: start?.date ?? '', starts_hour: start?.hour ?? 0,
+      starts_minute: start?.minute ?? 0,
+      ends_date: '', ends_hour: 0, ends_minute: 0,
+    };
+    this.renewErrors.set({});
+    this.renewOpen.set(true);
+  }
+
+  saveRenew(): void {
+    const target = this.renewTarget();
+    if (!target) return;
+    const nextStartsAt = partsToIso({
+      date: this.renewForm.starts_date, hour: this.renewForm.starts_hour,
+      minute: this.renewForm.starts_minute,
+    });
+    const nextEndsAt = partsToIso({
+      date: this.renewForm.ends_date, hour: this.renewForm.ends_hour,
+      minute: this.renewForm.ends_minute,
+    });
+    const local: Record<string, string[]> = {};
+    if (!nextStartsAt) {
+      local['next_starts_at'] = [this.i18n.t('شروع دوره بعد الزامی است.', 'Next period start is required.')];
+    }
+    if (!nextEndsAt) {
+      local['next_ends_at'] = [this.i18n.t('پایان دوره بعد الزامی است.', 'Next period end is required.')];
+    }
+    if (nextStartsAt && nextEndsAt && Date.parse(nextEndsAt) <= Date.parse(nextStartsAt)) {
+      local['next_ends_at'] = [this.i18n.t('پایان دوره بعد باید بعد از شروع آن باشد.', 'Next period end must be after its start.')];
+    }
+    if (Object.keys(local).length) { this.renewErrors.set(local); return; }
+    this.renewSaving.set(true);
+    this.renewErrors.set({});
+    this.api.post<ServiceItem & { renewal?: string }>(`services/${target.id}/renew/`, {
+      next_starts_at: nextStartsAt,
+      next_ends_at: nextEndsAt,
+    }, false).subscribe({
+      next: (res) => {
+        this.renewSaving.set(false);
+        this.renewOpen.set(false);
+        this.toasts.ok(res.renewal === 'pending'
+          ? this.i18n.t('سرویس تمدید شد؛ دوره بعد زمان‌بندی شد.', 'Service renewed; the next period is scheduled.')
+          : this.i18n.t('سرویس تمدید شد؛ دوره جدید فعال شد.', 'Service renewed; the new period is now active.'));
+        this.load();
+      },
+      error: (e: unknown) => {
+        this.renewSaving.set(false);
+        const err = e as ApiError;
+        this.renewErrors.set(err.fields ?? {});
+        if (!err.fields || !Object.keys(err.fields).length) this.toasts.err(err.detail);
+      },
+    });
+  }
+
+  openEnd(s: ServiceItem): void {
+    this.endError.set('');
+    this.ending.set(s);
+  }
+
+  confirmEnd(): void {
+    const target = this.ending();
+    if (!target) return;
+    this.endBusy.set(true);
+    this.endError.set('');
+    this.api.post<ServiceItem>(`services/${target.id}/end/`, {}, false).subscribe({
+      next: () => {
+        this.endBusy.set(false);
+        this.ending.set(null);
+        this.toasts.ok(this.i18n.t('سرویس پایان یافت و پاک شد.', 'Service ended and deleted.'));
+        this.load();
+      },
+      error: (e: unknown) => {
+        this.endBusy.set(false);
+        const detail = (e as ApiError).detail;
+        this.endError.set(detail);
+        this.toasts.err(detail);
+        this.load();
       },
     });
   }
@@ -837,6 +1146,8 @@ export class ServiceControlPage {
       case 'limited': return this.i18n.t('محدود شده', 'Limited');
       case 'blocked': return this.i18n.t('مسدود شده', 'Blocked');
       case 'inactive': return this.i18n.t('غیرفعال', 'Inactive');
+      case 'ended': return this.i18n.t('پایان‌یافته', 'Ended');
+      case 'deleted': return this.i18n.t('پاک‌شده', 'Deleted');
       default: return status;
     }
   }
@@ -846,6 +1157,7 @@ export class ServiceControlPage {
       case 'active': return 'badge ok';
       case 'limited': return 'badge warn';
       case 'blocked': return 'badge bad';
+      case 'ended': return 'badge warn';
       default: return 'badge';
     }
   }

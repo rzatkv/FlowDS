@@ -441,15 +441,26 @@ class ServiceSerializer(serializers.ModelSerializer):
                   "extra_traffic_bytes", "used_bytes", "used_gb", "total_bytes", "remaining_bytes",
                   "remaining_gb", "monthly_display", "used_display", "remaining_display",
                   "percent_used", "traffic_calc",
-                  "device", "monitor", "customer", "reset_monthly", "status", "period_start",
+                  "device", "monitor", "customer", "reset_monthly", "reset_mode",
+                  "starts_at", "ends_at", "next_starts_at", "next_ends_at",
+                  "expiry_blocked", "status", "period_start",
                   "created_at", "updated_at"]
-        # status changes only through limit/block/restore (device shell),
-        # never by writing the field directly.
-        read_only_fields = ["extra_traffic_bytes", "used_bytes", "period_start", "status"]
+        # status changes only through limit/block/restore/end (device
+        # shell), never by writing the field directly. next_* is written
+        # only by the renew action; reset_monthly is a synced alias.
+        read_only_fields = ["extra_traffic_bytes", "used_bytes", "period_start",
+                            "status", "next_starts_at", "next_ends_at",
+                            "expiry_blocked", "reset_monthly"]
 
     def to_internal_value(self, data):
         if hasattr(data, "copy"):
             data = data.copy()
+        if isinstance(data, dict):
+            # Legacy clients send reset_monthly instead of reset_mode.
+            if data.get("reset_mode") is None and data.get("reset_monthly") is not None:
+                data["reset_mode"] = ("jalali_monthly" if data["reset_monthly"]
+                                      in (True, "true", "True", 1) else "none")
+            data.pop("reset_monthly", None)
         if isinstance(data, dict) and data.get("monthly_traffic_gb") is not None:
             try:
                 data["monthly_traffic_bytes"] = gb_to_bytes(data.pop("monthly_traffic_gb"))
@@ -513,6 +524,38 @@ class ServiceSerializer(serializers.ModelSerializer):
         if self.instance is not None and value != self.instance.service_code:
             raise serializers.ValidationError("شناسه سرویس قابل تغییر نیست")
         return value
+
+    def validate(self, attrs):
+        def current(field):
+            if field in attrs:
+                return attrs[field]
+            return getattr(self.instance, field, None) if self.instance else None
+        mode = current("reset_mode") or "jalali_monthly"
+        starts_at, ends_at = current("starts_at"), current("ends_at")
+        if mode == "billing" and (starts_at is None or ends_at is None):
+            raise serializers.ValidationError(
+                {"ends_at": ["در دوره پرداخت مشتری، تاریخ و ساعت شروع و پایان الزامی است"]})
+        if starts_at is not None and ends_at is not None and ends_at <= starts_at:
+            raise serializers.ValidationError(
+                {"ends_at": ["تاریخ و ساعت پایان باید بعد از تاریخ و ساعت شروع باشد"]})
+        return attrs
+
+    def save(self, **kwargs):
+        service = super().save(**kwargs)
+        # Keep the legacy alias and the collection anchor in sync.
+        updates = {}
+        alias = service.reset_mode == "jalali_monthly"
+        if service.reset_monthly != alias:
+            updates["reset_monthly"] = alias
+        if service.period_anchor_at is None:
+            updates["period_anchor_at"] = service.starts_at or service.created_at
+        if service.starts_at is None:
+            updates["starts_at"] = service.created_at
+        if updates:
+            for field, value in updates.items():
+                setattr(service, field, value)
+            service.save(update_fields=list(updates) + ["updated_at"])
+        return service
 
 
 class TrafficPurchaseSerializer(serializers.ModelSerializer):

@@ -52,6 +52,12 @@ _service_detail = _dispatch(
 _service_add_traffic = _dispatch(
     views_main.ServiceViewSet.as_view({"post": "add_traffic"}),
     views_public.PublicAddTrafficView.as_view(), code_kwarg="service_code")
+_service_renew = _dispatch(
+    views_main.ServiceViewSet.as_view({"post": "renew"}),
+    views_public.PublicRenewServiceView.as_view(), code_kwarg="service_code")
+_service_end = _dispatch(
+    views_main.ServiceViewSet.as_view({"post": "end"}),
+    views_public.PublicEndServiceView.as_view(), code_kwarg="service_code")
 
 urlpatterns = [
     # Web-service API lives under /api/v1/ too (Bearer API key).
@@ -61,6 +67,8 @@ urlpatterns = [
     path("customers/<str:customer_code>/", _customer_detail),
     path("services/", _service_list),
     path("services/<str:service_code>/add-traffic/", _service_add_traffic),
+    path("services/<str:service_code>/renew/", _service_renew),
+    path("services/<str:service_code>/end/", _service_end),
     path("services/<str:service_code>/limit/", views_public.PublicLimitServiceView.as_view()),
     path("services/<str:service_code>/block/", views_public.PublicBlockServiceView.as_view()),
     path("services/<str:service_code>/unlimit/", views_public.PublicUnlimitServiceView.as_view()),

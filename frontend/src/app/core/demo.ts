@@ -69,7 +69,9 @@ function service(id: number, code: string, server: string, customer: number, tot
     traffic_calc: 'total', device: 2, device_name: 'Cisco-7606-Edge',
     monitor: 1, monitor_name: 'NetFlow-Collector-01',
     customer, customer_name: c?.['full_name'] ?? null, customer_code: c?.['customer_code'] ?? null,
-    reset_monthly: true, status,
+    reset_monthly: true, reset_mode: 'jalali_monthly',
+    starts_at: daysAgo(10), ends_at: daysAgo(-20),
+    next_starts_at: null, next_ends_at: null, expiry_blocked: false, status,
     used_bytes: Math.round(usedGiB * GiB),
     remaining_bytes: Math.max(0, Math.round((totalGiB - usedGiB) * GiB)),
     percent_used: totalGiB ? Math.round((usedGiB / totalGiB) * 1000) / 10 : 0,
@@ -86,7 +88,32 @@ const services: Row[] = [
   service(6, 'S-2006', 'srv-hosseini-01', 6, 300, 123.4, 'active', 150, '2.2007'),
   service(7, 'S-2007', 'srv-nowruzi-02', 1, 80, 17.74, 'active', 60, '2.1351'),
   service(8, 'S-2008', 'srv-mohammadi-02', 2, 250, 231.9, 'active', 200, '2.101'),
+  service(9, 'S-2009', 'srv-rahimi-02', 5, 100, 97.5, 'ended', 60, '2.1352'),
+  service(10, 'S-2010', 'srv-hosseini-02', 6, 100, 100, 'deleted', 60, '2.1353'),
 ];
+
+// Service-period variety: customer billing, a scheduled renewal, no reset,
+// an ended service awaiting teardown and a deleted one (hidden by default).
+Object.assign(services[1], {
+  reset_mode: 'billing', reset_monthly: false,
+  starts_at: daysAgo(5), ends_at: daysAgo(-25),
+});
+Object.assign(services[3], {
+  reset_mode: 'billing', reset_monthly: false,
+  starts_at: daysAgo(15), ends_at: daysAgo(-15),
+  next_starts_at: daysAgo(-15), next_ends_at: daysAgo(-45),
+});
+Object.assign(services[5], {
+  reset_mode: 'none', reset_monthly: false, starts_at: null, ends_at: null,
+});
+Object.assign(services[8], {
+  reset_mode: 'billing', reset_monthly: false,
+  starts_at: daysAgo(40), ends_at: daysAgo(2), expiry_blocked: true,
+});
+Object.assign(services[9], {
+  reset_mode: 'billing', reset_monthly: false,
+  starts_at: daysAgo(70), ends_at: daysAgo(10), expiry_blocked: true,
+});
 
 const purchases: Row[] = services.slice(0, 6).map((s, i) => ({
   id: i + 1, service: s.id, service_code: s['service_code'], server_name: s['server_name'],
@@ -139,12 +166,14 @@ const shells: Row[] = [
   { id: 2, name: 'limit-service', body: 'interface Port-channel%interface_name%\n service-policy output %shape%m' },
   { id: 3, name: 'block-service', body: 'interface Port-channel%interface_name%\n shutdown' },
   { id: 4, name: 'unblock-service', body: 'interface Port-channel%interface_name%\n no shutdown' },
+  { id: 5, name: 'teardown-service', body: 'interface Port-channel%interface_name%\n shutdown\n no ip address' },
 ];
 
 const executions: Row[] = [
   { id: 1, operation: 'initial', shell_name: 'initial-create', started_at: daysAgo(0, 5), finished_at: daysAgo(0, 5), status: 'success', log: 'interface Port-channel2.2026\nCopy complete.' },
   { id: 2, operation: 'limit', shell_name: 'limit-service', started_at: daysAgo(1, 2), finished_at: daysAgo(1, 2), status: 'success', log: 'service-policy output 60m\nCopy complete.' },
   { id: 3, operation: 'unlimit', shell_name: 'unblock-service', started_at: daysAgo(2, 4), finished_at: daysAgo(2, 4), status: 'success', log: 'no shutdown\nCopy complete.' },
+  { id: 4, operation: 'ended', shell_name: 'teardown-service', started_at: daysAgo(3, 1), finished_at: daysAgo(3, 1), status: 'success', log: 'shutdown\nno ip address\nCopy complete.' },
 ];
 
 function logRows(kind: string): Row[] {
@@ -170,6 +199,11 @@ const collections: Record<string, Row[]> = {
 };
 
 let layout: unknown[] = [];
+
+const demoOperations: Record<string, unknown> = {
+  initial_shell: 1, block_shell: 3, limit_shell: 2,
+  unblock_shell: 4, unlimit_shell: 4, ended_shell: 5,
+};
 
 function chart(kind: string): { labels: string[]; series: { name: string; data: number[] }[] } {
   const labels = Array.from({ length: 14 }, (_, i) => `1405/09/${String(16 + i).padStart(2, '0')}`);
@@ -222,8 +256,15 @@ function enrich(name: string, row: Row): Row {
     const c = customers.find((x) => x.id === Number(row['customer']));
     const d = devices.find((x) => x.id === Number(row['device']));
     const m = monitors.find((x) => x.id === Number(row['monitor']));
+    const resetMode = String(row['reset_mode']
+      ?? (row['reset_monthly'] ? 'jalali_monthly' : 'none'));
     return {
       ...row, monthly_traffic_bytes: total, used_bytes: used,
+      reset_mode: resetMode, reset_monthly: resetMode === 'jalali_monthly',
+      starts_at: row['starts_at'] ?? null, ends_at: row['ends_at'] ?? null,
+      next_starts_at: row['next_starts_at'] ?? null,
+      next_ends_at: row['next_ends_at'] ?? null,
+      expiry_blocked: row['expiry_blocked'] ?? false,
       remaining_bytes: Math.max(0, total - used),
       percent_used: total ? Math.round((used / total) * 1000) / 10 : 0,
       status: row['status'] ?? 'active',
@@ -337,7 +378,8 @@ function handle(method: string, path: string, params: URLSearchParams, body: Rec
       return { ok: true, output: 'Cisco Nexus Operating System (NX-OS) Software', error: null, model: d?.['model'] ?? 'Nexus9000v', hostname: d?.['hostname'] ?? 'NX-DEMO', os_version: d?.['os_version'] ?? 'NX-OS 10.4(2)' };
     }
     if (rest === 'operations') {
-      return { initial_shell: 1, block_shell: 3, limit_shell: 2, unblock_shell: 4, unlimit_shell: 4, ...(method === 'PUT' ? body : {}) };
+      if (method === 'PUT') Object.assign(demoOperations, body);
+      return { ...demoOperations };
     }
     if (rest === 'terminal') {
       const cmd = String(body['command'] ?? '');
@@ -369,7 +411,7 @@ function handle(method: string, path: string, params: URLSearchParams, body: Rec
       : { ok: true, output: 'NfSen API reachable', error: null, detail: null };
   }
 
-  const serviceAction = /^services\/(\d+)\/(add-traffic|limit|block|unlimit|unblock)$/.exec(seg);
+  const serviceAction = /^services\/(\d+)\/(add-traffic|limit|block|unlimit|unblock|renew|end)$/.exec(seg);
   if (serviceAction) {
     const s = services.find((x) => x.id === Number(serviceAction[1]));
     if (s) {
@@ -377,6 +419,30 @@ function handle(method: string, path: string, params: URLSearchParams, body: Rec
         s['monthly_traffic_bytes'] = Number(s['monthly_traffic_bytes']) + Number(body['bytes'] ?? 0);
         if (s['status'] === 'limited') s['status'] = 'active';
         purchases.unshift({ id: Math.max(0, ...purchases.map((p) => p.id)) + 1, service: s.id, service_code: s['service_code'], server_name: s['server_name'], customer: s['customer_name'], bytes: Number(body['bytes'] ?? 0), added_by: 'demo', source: 'panel', created_at: now(), applied_at: now() });
+      } else if (serviceAction[2] === 'renew') {
+        const endsAt = s['ends_at'] ? Date.parse(String(s['ends_at'])) : Number.NaN;
+        const applied = s['expiry_blocked'] === true
+          || Number.isNaN(endsAt) || endsAt <= Date.now();
+        if (applied) {
+          s['starts_at'] = body['next_starts_at'] ?? null;
+          s['ends_at'] = body['next_ends_at'] ?? null;
+          s['next_starts_at'] = null;
+          s['next_ends_at'] = null;
+          s['expiry_blocked'] = false;
+        } else {
+          s['next_starts_at'] = body['next_starts_at'] ?? null;
+          s['next_ends_at'] = body['next_ends_at'] ?? null;
+        }
+        Object.assign(s, enrich('services', s));
+        return { ...s, renewal: applied ? 'applied' : 'pending' };
+      } else if (serviceAction[2] === 'end') {
+        s['status'] = 'deleted';
+        s['expiry_blocked'] = false;
+        Object.assign(s, enrich('services', s));
+        return {
+          ...s,
+          execution: { ok: true, status: 'success', error: null, output: 'shutdown\nno ip address\nCopy complete.' },
+        };
       } else if (serviceAction[2] === 'limit') s['status'] = 'limited';
       else if (serviceAction[2] === 'block') s['status'] = 'blocked';
       else s['status'] = 'active';
@@ -388,7 +454,12 @@ function handle(method: string, path: string, params: URLSearchParams, body: Rec
 
   for (const [name, rows] of Object.entries(collections)) {
     if (seg === name) {
-      if (method === 'GET') return paged(rows.map((r) => enrich(name, r)), params);
+      if (method === 'GET') {
+        const visible = name === 'services' && !params.get('status')
+          ? rows.filter((r) => r['status'] !== 'deleted')
+          : rows;
+        return paged(visible.map((r) => enrich(name, r)), params);
+      }
       if (method === 'POST') {
         const row = enrich(name, { id: Math.max(0, ...rows.map((r) => r.id)) + 1, ...body } as Row);
         rows.push(row);

@@ -101,8 +101,11 @@ CELERY_BEAT_SCHEDULE = {
                              "options": {"expires": 2.0}},
     "evaluate-alerts": {"task": "core.tasks.evaluate_alerts", "schedule": 60.0,
                         "options": {"expires": 55.0}},
-    "monthly-reset-check": {"task": "core.tasks.monthly_reset", "schedule": 3600.0,
-                            "options": {"expires": 3500.0}},
+    # Every minute: billing reset / renewal / expiry block must land on
+    # the exact ends_at datetime (Asia/Tehran), and the Jalali monthly
+    # reset on the 1st. Cheap when nothing is due.
+    "service-periods-check": {"task": "core.tasks.process_periods_task",
+                              "schedule": 60.0, "options": {"expires": 55.0}},
 }
 # The 1-second dispatch tick must never wait in line behind anything
 # slow, or the admin's exact collect interval (1, 3, 7, ... minutes)
@@ -128,6 +131,7 @@ CELERY_TASK_ROUTES = {
     "core.tasks.collect_due_monitors": {"queue": "scheduler", "priority": 0},
     "core.tasks.evaluate_alerts": {"queue": "alerts", "priority": 3},
     "core.tasks.monthly_reset": {"queue": "alerts", "priority": 3},
+    "core.tasks.process_periods_task": {"queue": "alerts", "priority": 3},
 }
 # Prefetch 1: a worker must never reserve tasks it is not running yet.
 # The default prefetch (4 x concurrency) pulled queued ticks/alerts

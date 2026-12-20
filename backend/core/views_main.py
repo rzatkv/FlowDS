@@ -30,6 +30,7 @@ from .serializers import (ApiKeySerializer, ApiRoleSerializer, CustomerSerialize
                           MonitorSerializer, ServiceSerializer, ShellSerializer, StaffRoleSerializer,
                           StaffSerializer, TerminalLogSerializer, TrafficAlertSerializer,
                           TrafficPurchaseSerializer)
+from .periods import end_service, renew_service
 from .shellrules import terminal_blocked, validate_shell
 from .stats import chart_data, stats_cards
 from .tasks import collect_monitor, jalali_month_start
@@ -157,7 +158,8 @@ class DeviceViewSet(BaseViewSet):
     def operations(self, request, pk=None):
         device = self.get_object()
         ops, _ = DeviceOperations.objects.get_or_create(device=device)
-        fields = ["initial_shell", "block_shell", "limit_shell", "unblock_shell", "unlimit_shell"]
+        fields = ["initial_shell", "block_shell", "limit_shell", "unblock_shell",
+                  "unlimit_shell", "ended_shell"]
         if request.method == "PUT":
             for field in fields:
                 if field in request.data:
@@ -378,12 +380,18 @@ class ServiceViewSet(BaseViewSet):
     queryset = Service.objects.select_related("device", "monitor", "customer").order_by("-created_at")
     serializer_class = ServiceSerializer
     search_fields = ["service_code", "server_name", "ip_addresses", "interface_name"]
-    permission_map = crud_map("services", {"add_traffic": "services.add_traffic"})
+    permission_map = crud_map("services", {"add_traffic": "services.add_traffic",
+                                           "renew": "services.edit",
+                                           "end": "services.control"})
 
     def get_queryset(self):
         qs = super().get_queryset()
         if self.request.query_params.get("status"):
             qs = qs.filter(status=self.request.query_params["status"])
+        elif self.action == "list":
+            # Deleted services leave the default list; the status filter
+            # still reaches them.
+            qs = qs.exclude(status="deleted")
         for param, field in (("device", "device_id"), ("monitor", "monitor_id"),
                              ("customer", "customer_id")):
             if self.request.query_params.get(param):
@@ -409,13 +417,55 @@ class ServiceViewSet(BaseViewSet):
         data["initial_execution"] = ExecutionSerializer(execution).data
         return Response(data, status=status.HTTP_201_CREATED)
 
+    @action(detail=True, methods=["post"], url_path="renew")
+    def renew(self, request, pk=None):
+        from django.utils.dateparse import parse_datetime
+        service = self.get_object()
+        starts = parse_datetime(str(request.data.get("next_starts_at") or "")) \
+            if request.data.get("next_starts_at") else None
+        ends = parse_datetime(str(request.data.get("next_ends_at") or "")) \
+            if request.data.get("next_ends_at") else None
+        if request.data.get("next_starts_at") and starts is None:
+            return error_response(request, "invalid_date", 400, field="next_starts_at")
+        if request.data.get("next_ends_at") and ends is None:
+            return error_response(request, "invalid_date", 400, field="next_ends_at")
+        if starts is not None and timezone.is_naive(starts):
+            starts = timezone.make_aware(starts, timezone.get_current_timezone())
+        if ends is not None and timezone.is_naive(ends):
+            ends = timezone.make_aware(ends, timezone.get_current_timezone())
+        try:
+            result, _ = renew_service(service, starts, ends)
+        except ValueError as exc:
+            return error_response(request, "validation_error", 400, field=str(exc))
+        log("admin", request.user.username, f"renew service {service.server_name}",
+            result, request)
+        data = self.get_serializer(service).data
+        data["renewal"] = result
+        return Response(data)
+
+    @action(detail=True, methods=["post"], url_path="end")
+    def end(self, request, pk=None):
+        service = self.get_object()
+        try:
+            execution = end_service(service)
+        except ValueError:
+            return error_response(request, "validation_error", 400, field="status")
+        log("admin", request.user.username, f"end service {service.server_name}",
+            execution.status, request)
+        data = self.get_serializer(service).data
+        data["execution"] = ExecutionSerializer(execution).data
+        if execution.status == "failed":
+            data["detail"] = execution.error or execution.log
+            return Response(data, status=status.HTTP_400_BAD_REQUEST)
+        return Response(data)
+
     @action(detail=True, methods=["post"], url_path="add-traffic")
     def add_traffic(self, request, pk=None):
         service = self.get_object()
         amount, error_field = parse_traffic_amount(request.data)
         if error_field:
             return error_response(request, "traffic_amount_invalid", 400, field=error_field)
-        if service.status == "blocked":
+        if service.status in ("blocked", "ended", "deleted"):
             return error_response(request, "service_blocked", 400)
         purchase = TrafficPurchase.objects.create(
             service=service, customer=service.customer, bytes=amount,

@@ -22,7 +22,7 @@ interface TestResult {
 interface Shell { id: number; name: string; body: string }
 interface Operations {
   initial_shell: number | null; block_shell: number | null; limit_shell: number | null;
-  unblock_shell: number | null; unlimit_shell: number | null;
+  unblock_shell: number | null; unlimit_shell: number | null; ended_shell: number | null;
 }
 interface Execution {
   id: number; operation: string; shell_name: string | null;
@@ -423,6 +423,7 @@ export class DevicesPage {
     { key: 'limit_shell', fa: 'عملیات محدودسازی', en: 'Limit operation', icon: 'limit' },
     { key: 'unblock_shell', fa: 'عملیات رفع مسدودی', en: 'Unblock operation', icon: 'check' },
     { key: 'unlimit_shell', fa: 'عملیات رفع محدودی', en: 'Unlimit operation', icon: 'gauge' },
+    { key: 'ended_shell', fa: 'شل جمع‌آوری سرویس', en: 'Service teardown shell', icon: 'trash' },
   ];
 
   devices = signal<Device[]>([]);
@@ -453,7 +454,7 @@ export class DevicesPage {
   manageTab = signal<ManageTab>('operations');
   operations: Operations = {
     initial_shell: null, block_shell: null, limit_shell: null,
-    unblock_shell: null, unlimit_shell: null,
+    unblock_shell: null, unlimit_shell: null, ended_shell: null,
   };
   opsLoading = signal(false);
   opsSaving = signal(false);
@@ -616,7 +617,7 @@ export class DevicesPage {
         this.operations = {
           initial_shell: res.initial_shell ?? null, block_shell: res.block_shell ?? null,
           limit_shell: res.limit_shell ?? null, unblock_shell: res.unblock_shell ?? null,
-          unlimit_shell: res.unlimit_shell ?? null,
+          unlimit_shell: res.unlimit_shell ?? null, ended_shell: res.ended_shell ?? null,
         };
         this.opsLoading.set(false);
       },
@@ -763,6 +764,8 @@ export class DevicesPage {
       unblock_shell: { fa: 'رفع مسدودی', en: 'Unblock' },
       unlimit: { fa: 'رفع محدودی', en: 'Unlimit' },
       unlimit_shell: { fa: 'رفع محدودی', en: 'Unlimit' },
+      ended: { fa: 'جمع‌آوری سرویس', en: 'Service teardown' },
+      ended_shell: { fa: 'جمع‌آوری سرویس', en: 'Service teardown' },
       terminal: { fa: 'ترمینال', en: 'Terminal' },
     };
     const entry = map[op];

@@ -1,8 +1,7 @@
 """Celery tasks: monitor collection, Jalali monthly reset, alert evaluation."""
 import logging
-from datetime import date, timedelta
+from datetime import timedelta
 
-import jdatetime
 from celery import shared_task
 from django.core.cache import cache
 from django.core.mail import send_mail
@@ -10,17 +9,16 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from . import nfsen
-from .common import _shell_ok, enforce_traffic_limit, log, restore_service, run_shell_execution
+from .common import _shell_ok, enforce_traffic_limit, log, run_shell_execution
 from .models import AlertFiring, Monitor, Service, SystemSettings, TrafficAlert, TrafficSample
+from .periods import NO_COLLECT_STATUSES, anchor_date, jalali_month_start, process_service_periods
 from .sms import render_template, send_sms
 
 logger = logging.getLogger(__name__)
 
-
-def jalali_month_start(today=None):
-    today = today or timezone.localdate()
-    j = jdatetime.date.fromgregorian(date=today)
-    return jdatetime.date(j.year, j.month, 1).togregorian()
+__all__ = ["jalali_month_start", "collect_monitor", "collect_monitor_task",
+           "collect_due_monitors", "monthly_reset", "process_periods_task",
+           "evaluate_alerts", "evaluate_alerts_now"]
 
 
 def collect_monitor(monitor, claimed_at=None):
@@ -42,34 +40,54 @@ def collect_monitor(monitor, claimed_at=None):
     try:
         monitor.last_collected_at = anchor
         monitor.save(update_fields=["last_collected_at"])
-        services = list(Service.objects.filter(monitor=monitor).select_related("device", "customer"))
+        # No collection for blocked/ended/deleted/inactive services;
+        # limited services DO collect (their usage keeps counting).
+        services = list(Service.objects.filter(monitor=monitor)
+                        .exclude(status__in=NO_COLLECT_STATUSES)
+                        .select_related("device", "customer"))
         if not services:
             return {"services": 0, "updated": 0,
                     "last_collected_at": anchor.isoformat()}
-        interfaces = sorted({s.full_interface for s in services})
-        month_start = jalali_month_start()
-        results = nfsen.collect_batch(monitor, interfaces, month_start.isoformat(),
-                                      timezone.localdate().isoformat())
-        by_iface = {}
-        for item in results:
-            name = item.get("interface") or item.get("name") or ""
-            by_iface[name] = item
-        updated = 0
+        # Usage counts from each service's period anchor date; group the
+        # NfSen batch query by anchor date. used = cumulative - baseline
+        # (baseline snapshot taken when the anchor last moved), so usage
+        # from before a reset never resurrects.
+        by_anchor = {}
         for service in services:
-            item = by_iface.get(service.full_interface)
-            if not item:
-                continue
-            updated += 1
-            upload = int(item.get("upload_bytes") or 0)
-            download = int(item.get("download_bytes") or 0)
-            total = int(item.get("total_bytes") or upload + download)
-            used = {"download": download, "upload": upload, "both": total}[service.traffic_calc]
-            service.used_bytes = used
-            if not service.period_start:
-                service.period_start = month_start
-            service.save(update_fields=["used_bytes", "period_start", "updated_at"])
-            TrafficSample.objects.create(service=service, upload_bytes=upload,
-                                         download_bytes=download, total_bytes=total)
+            by_anchor.setdefault(anchor_date(service), []).append(service)
+        updated = 0
+        for start_date, group in by_anchor.items():
+            interfaces = sorted({s.full_interface for s in group})
+            results = nfsen.collect_batch(monitor, interfaces, start_date.isoformat(),
+                                          timezone.localdate().isoformat())
+            by_iface = {}
+            for item in results:
+                name = item.get("interface") or item.get("name") or ""
+                by_iface[name] = item
+            for service in group:
+                item = by_iface.get(service.full_interface)
+                if not item:
+                    continue
+                updated += 1
+                upload = int(item.get("upload_bytes") or 0)
+                download = int(item.get("download_bytes") or 0)
+                total = int(item.get("total_bytes") or upload + download)
+                cumulative = {"download": download, "upload": upload,
+                              "both": total}[service.traffic_calc]
+                baseline = service.baseline_bytes
+                if service.reset_mode == "jalali_monthly" and \
+                        service.period_start != start_date:
+                    baseline = 0  # new Jalali month: anchor date moved itself
+                service.last_cumulative_bytes = cumulative
+                service.used_bytes = max(cumulative - baseline, 0)
+                service.baseline_bytes = baseline
+                if not service.period_start:
+                    service.period_start = start_date
+                service.save(update_fields=["used_bytes", "baseline_bytes",
+                                            "last_cumulative_bytes",
+                                            "period_start", "updated_at"])
+                TrafficSample.objects.create(service=service, upload_bytes=upload,
+                                             download_bytes=download, total_bytes=total)
         limited = sum(1 for service in services if enforce_traffic_limit(service))
         log("system", "system", f"collect monitor {monitor.device_name}",
             f"{len(services)} services, {limited} limited at 100%")
@@ -139,22 +157,17 @@ def collect_due_monitors():
 
 
 @shared_task(soft_time_limit=1740, time_limit=1800)
+def process_periods_task():
+    """Every-minute tick: Jalali monthly resets, billing reset at ends_at,
+    renewal application and expiry auto-block (exact datetime, Tehran)."""
+    return process_service_periods()
+
+
+@shared_task(soft_time_limit=1740, time_limit=1800)
 def monthly_reset():
-    today = timezone.localdate()
-    j = jdatetime.date.fromgregorian(date=today)
-    if j.day != 1:
-        return {"reset": 0}
-    count = 0
-    for service in Service.objects.filter(reset_monthly=True):
-        if service.period_start != today:
-            service.used_bytes = 0
-            service.extra_traffic_bytes = 0
-            service.period_start = today
-            service.save()
-            restore_service(service)
-            count += 1
-    log("system", "system", "monthly reset", str(count))
-    return {"reset": count}
+    # Kept for compatibility; the period tick covers the monthly reset.
+    result = process_service_periods()
+    return {"reset": result["monthly_reset"]}
 
 
 def evaluate_alerts_now():
@@ -166,7 +179,8 @@ def evaluate_alerts_now():
     fired = 0
     period_key = jalali_month_start().isoformat()
     for alert in TrafficAlert.objects.filter(enabled=True).select_related("email_template"):
-        for service in Service.objects.select_related("device", "customer", "monitor"):
+        for service in (Service.objects.exclude(status__in=NO_COLLECT_STATUSES)
+                        .select_related("device", "customer", "monitor")):
             if service.percent_used < alert.percent:
                 continue
             _, created = AlertFiring.objects.get_or_create(
