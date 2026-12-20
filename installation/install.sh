@@ -6,7 +6,7 @@
 # With a domain + free Let's Encrypt certificate:
 #   curl -fsSL https://raw.githubusercontent.com/rzatkv/FlowDS/main/installation/install.sh | sudo bash -s -- --domain flowds.example.com --email admin@example.com --ssl
 # Update / repair (keeps database, env file, uploads; prunes upstream-deleted files):
-#   sudo bash /opt/flowds/app/installation/install.sh --repair
+#   curl -fsSL https://raw.githubusercontent.com/rzatkv/FlowDS/main/installation/install.sh -o /tmp/flowds-install.sh && sudo bash /tmp/flowds-install.sh --repair
 #
 # Clock: every install/repair sets the server time zone to Asia/Tehran
 # and enables NTP synchronization (chrony/systemd-timesyncd), so the
@@ -985,7 +985,7 @@ case "${CLOCK_SYNCED}" in
 esac
 say "  Time zone        : ${FLOWDS_TZ} (server, database and panel; ${CLOCK_STATE})"
 say "  Firewall         : open ports 80 and 443 (ufw allow 80,443/tcp or firewall-cmd --add-service=http --add-service=https --permanent)."
-say "  Update / repair  : sudo bash ${APP_DIR}/installation/install.sh --repair"
+say "  Update / repair  : curl -fsSL https://raw.githubusercontent.com/rzatkv/FlowDS/main/installation/install.sh -o /tmp/flowds-install.sh && sudo bash /tmp/flowds-install.sh --repair"
 [ "${REPAIR}" -eq 1 ] && say "  Repair mode: database, settings and uploads were kept."
 say ""
 exit 0

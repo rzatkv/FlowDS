@@ -439,50 +439,103 @@ const ENDPOINTS: Endpoint[] = [
   {
     id: 'create-service', method: 'POST', path: 'services/', permission: 'services.write',
     titleFa: 'ایجاد سرویس', titleEn: 'Create service',
-    descFa: 'سرویس جدید ایجاد می‌کند و عملیات ایجاد اولیه روی دستگاه اجرا می‌شود. نام سرور اختصاصی حتماً انگلیسی است؛ حجم ترافیک ماهیانه بر حسب بایت است.',
-    descEn: 'Creates a new service and runs the initial operation on the device. The dedicated server name must be English; monthly traffic is in bytes.',
+    descFa: 'سرویس جدید ایجاد می‌کند و عملیات ایجاد اولیه روی دستگاه اجرا می‌شود؛ اگر آن عملیات خطا بدهد سرویس ساخته نمی‌شود. نام سرور اختصاصی حتماً انگلیسی است. حجم ترافیک دوره با monthly_traffic_gb بر حسب GiB یا monthly_traffic_bytes بر حسب بایت داده می‌شود. reset_mode یکی از jalali_monthly (ریست روز اول ماه شمسی)، billing (ریست دقیقاً سر ends_at) یا none (بدون ریست خودکار) است و در billing هر دو تاریخ starts_at و ends_at الزامی‌اند.',
+    descEn: 'Creates a new service and runs the initial operation on the device; if that operation fails the service is not created. The dedicated server name must be English. The period traffic quota is monthly_traffic_gb in GiB or monthly_traffic_bytes in bytes. reset_mode is jalali_monthly (reset on the 1st of the Jalali month), billing (reset exactly at ends_at) or none (never auto-reset), and billing requires both starts_at and ends_at.',
     request: {
-      service_code: 'SRV-2001', server_name: 'server-01', customer_code: 'CUST-1001',
+      service_code: 'SRV-2001', server_name: 'server-01', customer: 1,
       ip_addresses: '192.168.1.10/24', interface_type: 'Port-channel', interface_name: '2.1351',
-      bandwidth_mbps: 1000, monthly_traffic_bytes: 1099511627776, traffic_calc: 'both',
-      device: 1, monitor: 1, reset_monthly: true,
+      bandwidth_mbps: 1000, monthly_traffic_gb: 1024, traffic_calc: 'both',
+      device: 1, monitor: 1, reset_mode: 'billing',
+      starts_at: '2026-12-22T10:00:00+03:30', ends_at: '2027-01-21T10:00:00+03:30',
     },
     response: {
       id: 1, service_code: 'SRV-2001', server_name: 'server-01', status: 'active',
-      used_bytes: 0, remaining_bytes: 1099511627776, percent_used: 0,
+      monthly_traffic_gb: 1024, used_bytes: 0, used_display: { value: 0, unit: 'B' },
+      remaining_bytes: 1099511627776, remaining_display: { value: 1, unit: 'TiB' },
+      percent_used: 0, reset_mode: 'billing',
+      starts_at: '2026-12-22T10:00:00+03:30', ends_at: '2027-01-21T10:00:00+03:30',
+      next_starts_at: null, next_ends_at: null, expiry_blocked: false,
     },
   },
   {
     id: 'list-services', method: 'GET', path: 'services/?search=&page=1&page_size=20', permission: 'services.read',
     titleFa: 'لیست سرویس‌ها', titleEn: 'List services',
-    descFa: 'لیست سرویس‌ها با جستجو و صفحه‌بندی و فیلترهای متنوع.',
-    descEn: 'Lists services with search, pagination and filters.',
+    descFa: 'لیست سرویس‌ها با جستجو، صفحه‌بندی و فیلتر status و customer. وضعیت‌ها active و limited و blocked و inactive و ended و deleted هستند و پاک‌شده‌ها فقط با status=deleted دیده می‌شوند. مصرف و باقی‌مانده جدا گزارش می‌شوند.',
+    descEn: 'Lists services with search, pagination and status/customer filters. The statuses are active, limited, blocked, inactive, ended and deleted, and deleted services appear only with status=deleted. Used and remaining traffic are reported separately.',
     request: null,
-    response: { count: 1, next: null, previous: null, results: [{ id: 1, service_code: 'SRV-2001', server_name: 'server-01', status: 'active', used_bytes: 0, remaining_bytes: 1099511627776, percent_used: 0 }] },
+    response: { count: 1, next: null, previous: null, results: [{ id: 1, service_code: 'SRV-2001', server_name: 'server-01', status: 'active', used_bytes: 0, used_display: { value: 0, unit: 'B' }, remaining_bytes: 1099511627776, remaining_display: { value: 1, unit: 'TiB' }, percent_used: 0, reset_mode: 'billing', starts_at: '2026-12-22T10:00:00+03:30', ends_at: '2027-01-21T10:00:00+03:30' }] },
   },
   {
     id: 'edit-service', method: 'PATCH', path: 'services/SRV-2001/', permission: 'services.write',
     titleFa: 'ویرایش سرویس', titleEn: 'Edit service',
-    descFa: 'سرویس را با شناسه سرویس ویرایش می‌کند. فقط فیلدهای ارسالی تغییر می‌کنند.',
-    descEn: 'Edits a service by service code. Only the fields you send are changed.',
-    request: { bandwidth_mbps: 2000, monthly_traffic_bytes: 2199023255552, reset_monthly: true },
+    descFa: 'سرویس را با شناسه سرویس ویرایش می‌کند و فقط فیلدهای ارسالی تغییر می‌کنند. ویرایش ends_at دوره جاری موعد ریست و مسدودی را جابه‌جا می‌کند؛ دوره بعدی فقط با متد تمدید ثبت می‌شود.',
+    descEn: 'Edits a service by service code; only the fields you send are changed. Editing the current ends_at moves the due reset and block moment; the next period is registered only through the renew method.',
+    request: { bandwidth_mbps: 2000, monthly_traffic_gb: 2048, ends_at: '2027-01-25T10:00:00+03:30' },
     response: { id: 1, service_code: 'SRV-2001', server_name: 'server-01', bandwidth_mbps: 2000, status: 'active' },
   },
   {
     id: 'add-traffic', method: 'POST', path: 'services/SRV-2001/add-traffic/', permission: 'services.add_traffic',
     titleFa: 'افزودن ترافیک به سرویس', titleEn: 'Add traffic to service',
-    descFa: 'حجم ارسالی (بر حسب بایت) به ترافیک سرویس اضافه می‌شود. هر فراخوانی یک خرید جدید ثبت می‌کند.',
-    descEn: 'Adds the given volume (in bytes) to the service traffic. Every call records a new purchase.',
-    request: { bytes: 107374182400 },
-    response: { id: 1, service_code: 'SRV-2001', bytes: 107374182400, source: 'api', created_at: '2026-12-19T08:00:00Z', applied_at: '2026-12-19T08:00:01Z' },
+    descFa: 'ترافیک به سرویس اضافه می‌شود و هر فراخوانی یک خرید جدید ثبت می‌کند. مقدار با gb بر حسب GiB یا bytes بر حسب بایت داده می‌شود. سرویس مسدود، پایان‌یافته و پاک‌شده ترافیک نمی‌گیرد و خطای service_blocked برمی‌گردد.',
+    descEn: 'Adds traffic to the service; every call records a new purchase. The amount is gb in GiB or bytes in raw bytes. A blocked, ended or deleted service receives no traffic and returns a service_blocked error.',
+    request: { gb: 100 },
+    response: { id: 1, service_code: 'SRV-2001', bytes: 107374182400, gb: 100, display: { value: 100, unit: 'GiB' }, source: 'api', created_at: '2026-12-22T10:00:00+03:30', applied_at: '2026-12-22T10:00:00+03:30' },
   },
   {
-    id: 'charts', method: 'GET', path: 'charts/?service=SRV-2001&range=30d', permission: 'charts.read',
+    id: 'limit-service', method: 'POST', path: 'services/SRV-2001/limit/', permission: 'services.control',
+    titleFa: 'محدودسازی دستی سرویس', titleEn: 'Manually limit service',
+    descFa: 'سرویس را دستی محدود می‌کند و شل محدودسازی همان دستگاه اجرا می‌شود؛ وضعیت فقط با موفقیت شل limited می‌شود.',
+    descEn: 'Manually limits the service and runs that device limit shell; the status becomes limited only when the shell succeeds.',
+    request: {},
+    response: { service_code: 'SRV-2001', status: 'limited', execution_status: 'success' },
+  },
+  {
+    id: 'block-service', method: 'POST', path: 'services/SRV-2001/block/', permission: 'services.control',
+    titleFa: 'مسدودسازی دستی سرویس', titleEn: 'Manually block service',
+    descFa: 'سرویس را دستی مسدود می‌کند و شل مسدودسازی همان دستگاه اجرا می‌شود؛ وضعیت فقط با موفقیت شل blocked می‌شود. مسدودی دستی با تمدید خودکار رفع نمی‌شود.',
+    descEn: 'Manually blocks the service and runs that device block shell; the status becomes blocked only when the shell succeeds. A manual block is never lifted automatically by a renewal.',
+    request: {},
+    response: { service_code: 'SRV-2001', status: 'blocked', execution_status: 'success' },
+  },
+  {
+    id: 'unlimit-service', method: 'POST', path: 'services/SRV-2001/unlimit/', permission: 'services.control',
+    titleFa: 'رفع محدودی دستی سرویس', titleEn: 'Manually unlimit service',
+    descFa: 'رفع محدودی دستی با شل رفع محدودی همان دستگاه؛ فقط برای سرویس limited است و اگر ترافیک تمام شده باشد خطای traffic_exhausted می‌دهد.',
+    descEn: 'Manually unlimits with that device unlimit shell; it applies only to a limited service, and exhausted traffic returns a traffic_exhausted error.',
+    request: {},
+    response: { service_code: 'SRV-2001', status: 'active', execution_status: 'success' },
+  },
+  {
+    id: 'unblock-service', method: 'POST', path: 'services/SRV-2001/unblock/', permission: 'services.control',
+    titleFa: 'رفع مسدودی دستی سرویس', titleEn: 'Manually unblock service',
+    descFa: 'رفع مسدودی دستی با شل رفع مسدودی همان دستگاه؛ فقط برای سرویس blocked است و اگر ترافیک تمام شده باشد خطای traffic_exhausted می‌دهد.',
+    descEn: 'Manually unblocks with that device unblock shell; it applies only to a blocked service, and exhausted traffic returns a traffic_exhausted error.',
+    request: {},
+    response: { service_code: 'SRV-2001', status: 'active', execution_status: 'success' },
+  },
+  {
+    id: 'renew-service', method: 'POST', path: 'services/SRV-2001/renew/', permission: 'services.write',
+    titleFa: 'تمدید سرویس', titleEn: 'Renew service',
+    descFa: 'دوره بعدی را با next_starts_at و next_ends_at ثبت می‌کند؛ پاسخ renewal برابر pending یعنی تمدید برای سر ends_at ثبت شده و applied یعنی همان لحظه اعمال شده است. ثبت تمدید موعد ریست یا مسدودی دوره جاری را جابه‌جا نمی‌کند. اگر NfSen در لحظه تمدید فوری پاسخ ندهد خطای collect_failed با کد 502 برمی‌گردد.',
+    descEn: 'Registers the next period with next_starts_at and next_ends_at; renewal pending means it is registered for ends_at and applied means it took effect immediately. Registering a renewal never moves the current due reset or block. If NfSen does not answer at the immediate-renewal moment the response is a 502 collect_failed error.',
+    request: { next_starts_at: '2027-01-21T10:00:00+03:30', next_ends_at: '2027-02-20T10:00:00+03:30' },
+    response: { id: 1, service_code: 'SRV-2001', status: 'active', next_starts_at: '2027-01-21T10:00:00+03:30', next_ends_at: '2027-02-20T10:00:00+03:30', renewal: 'pending' },
+  },
+  {
+    id: 'end-service', method: 'POST', path: 'services/SRV-2001/end/', permission: 'services.control',
+    titleFa: 'پایان‌یافته کردن سرویس', titleEn: 'End service',
+    descFa: 'سرویس را پایان‌یافته می‌کند و شل جمع‌آوری سرویس همان دستگاه اجرا می‌شود؛ با موفقیت شل وضعیت deleted می‌شود و در خطا ended می‌ماند تا همین متد دوباره صدا زده شود.',
+    descEn: 'Ends the service and runs the device teardown shell; on shell success the status becomes deleted, and on failure it stays ended so this method can be called again.',
+    request: {},
+    response: { service_code: 'SRV-2001', status: 'deleted', execution_status: 'success' },
+  },
+  {
+    id: 'charts', method: 'GET', path: 'charts/?service=SRV-2001&range=30d&kind=total', permission: 'charts.read',
     titleFa: 'داده نمودارها', titleEn: 'Chart data',
-    descFa: 'داده نمودار ترافیک برای یک سرویس یا مشتری در بازه زمانی (24h یا 7d یا 30d یا month).',
-    descEn: 'Traffic chart data for a service or customer over a time range (24h, 7d, 30d or month).',
+    descFa: 'داده نمودار ترافیک برای یک سرویس یا مشتری؛ range یکی از 24h و 7d و month و 30d و kind یکی از total و daily و monitor است. هر سری data بر حسب بایت و data_gb بر حسب GiB دارد.',
+    descEn: 'Traffic chart data for a service or customer; range is 24h, 7d, month or 30d and kind is total, daily or monitor. Each series carries data in bytes and data_gb in GiB.',
     request: null,
-    response: { labels: ['2026-12-18', '2026-12-19'], series: [{ name: 'download', data: [1073741824, 2147483648] }, { name: 'upload', data: [536870912, 1073741824] }] },
+    response: { labels: ['2026-12-22'], series: [{ name: 'total', data: [0], data_gb: [0], display_data: [0], unit: 'B' }] },
   },
   {
     id: 'purchases', method: 'GET', path: 'purchases/?service=SRV-2001', permission: 'purchases.read',
@@ -490,7 +543,7 @@ const ENDPOINTS: Endpoint[] = [
     descFa: 'ترافیک‌های خریداری‌شده هر سرویس یا هر مشتری به‌صورت جدا، با فیلتر service و customer.',
     descEn: 'Purchased traffic per service or per customer, filtered by service and customer.',
     request: null,
-    response: { count: 1, next: null, previous: null, results: [{ id: 1, service_code: 'SRV-2001', server_name: 'server-01', bytes: 107374182400, source: 'api', created_at: '2026-12-19T08:00:00Z', applied_at: '2026-12-19T08:00:01Z' }] },
+    response: { count: 1, next: null, previous: null, results: [{ id: 1, service_code: 'SRV-2001', server_name: 'server-01', bytes: 107374182400, gb: 100, display: { value: 100, unit: 'GiB' }, source: 'api', created_at: '2026-12-22T10:00:00+03:30', applied_at: '2026-12-22T10:00:00+03:30' }] },
   },
 ];
 
@@ -588,6 +641,13 @@ function sample(lang: string, ep: Endpoint): string {
       <p class="muted" style="margin-bottom:0">{{ i18n.t('پاسخ خطا به شکل {detail, fields} برمی‌گردد و لیست‌ها صفحه‌بندی‌شده‌اند: {count, next, previous, results}.', 'Errors are returned as {detail, fields} and lists are paginated: {count, next, previous, results}.') }}</p>
     </div>
 
+    @if (lifecycleText()) {
+      <div class="card" style="margin-bottom:16px">
+        <h2 style="margin-top:0;display:flex;gap:8px;align-items:center"><app-icon name="services" [size]="22" />{{ i18n.t('دوره سرویس و چرخه عمر', 'Service period and lifecycle') }}</h2>
+        <p style="margin-bottom:0">{{ lifecycleText() }}</p>
+      </div>
+    }
+
     <div class="card" style="margin-bottom:16px">
       <div class="toolbar" style="margin-bottom:0">
         <span style="font-weight:800">{{ i18n.t('زبان نمونه کد:', 'Sample language:') }}</span>
@@ -644,6 +704,13 @@ export class ApiDocsPage implements OnInit {
   readonly langs = LANGS;
   lang = signal('cURL');
   baseUrl = signal('/api/v1/');
+  lifecycle = signal<{ fa?: string; en?: string } | null>(null);
+
+  lifecycleText(): string {
+    const lc = this.lifecycle();
+    if (!lc) return '';
+    return this.i18n.lang() === 'fa' ? (lc.fa ?? '') : (lc.en ?? lc.fa ?? '');
+  }
 
   ngOnInit(): void {
     // Structured docs from the backend when available; built-in contract docs otherwise.
@@ -651,6 +718,8 @@ export class ApiDocsPage implements OnInit {
       next: (r) => {
         const base = r?.['base_url'] ?? r?.['baseUrl'];
         if (typeof base === 'string' && base) this.baseUrl.set(base);
+        const lc = r?.['lifecycle'];
+        if (lc && typeof lc === 'object') this.lifecycle.set(lc as { fa?: string; en?: string });
       },
       error: () => undefined,
     });

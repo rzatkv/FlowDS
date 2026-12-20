@@ -3,14 +3,57 @@
 Django + DRF + MySQL 9 + Redis + Celery. Staff API `/api/v1/`, public web-service API
 `/api/v1/` with `Authorization: Bearer <token>`.
 
-Traffic is in **gigabytes** (1 GB = 1024³ bytes): services accept
-`monthly_traffic_gb` (fractional allowed) and expose `monthly_traffic_gb`,
-`used_gb`, `remaining_gb` plus `monthly_display`/`used_display`/`remaining_display`
-`{value, unit}` with unit `MB` under 1 GB, else `GB`. Add-traffic (staff and
-public) accepts `{"gb": <number>}`; purchase logs expose `gb` + `display`.
-Stats cards/charts carry `gb`/`data_gb` + unit hints; reports show GB, MB when
-under 1 GB. Bytes fields remain for compatibility; NfSen collection and storage
-stay in bytes internally.
+Traffic is in **GiB** (1 GiB = 1024³ bytes; the `*_gb` field names are kept):
+services accept `monthly_traffic_gb` (fractional allowed) and expose
+`monthly_traffic_gb`, `used_gb`, `remaining_gb` plus
+`monthly_display`/`used_display`/`remaining_display` `{value, unit}` with
+binary NetFlow-style units `B`/`KiB`/`MiB`/`GiB`/`TiB` (1024 GiB = 1 TiB).
+Add-traffic (staff and public) accepts `{"gb": <number>}` (GiB); purchase logs
+expose `gb` + `display`. Stats cards/charts carry `gb`/`data_gb` + unit hints.
+Bytes fields remain for compatibility; NfSen collection, calculation and
+storage stay in exact raw bytes internally, with no rounding. Used and
+remaining are always reported separately (`used_bytes`/`used_display` and
+`remaining_bytes`/`remaining_display`).
+
+## Service periods, renewal, manual reset, end
+
+- `reset_mode`: `jalali_monthly` (reset on the 1st of the Jalali month),
+  `billing` (customer billing period; `starts_at` and `ends_at` required,
+  reset exactly at `ends_at` whatever the period length) or `none` (never
+  auto-reset). `reset_monthly` is a legacy alias kept in sync; send only
+  `reset_mode` in new requests.
+- At every reset moment the system first collects from NfSen and records the
+  baseline, and only then resets. If NfSen does not answer, the reset is
+  postponed to the next tick (a registered renewal stays pending); no
+  baseline is ever guessed.
+- Renewal registers the next period (`next_starts_at`/`next_ends_at`) and
+  never moves or prevents the current due reset/block; at `ends_at` the
+  billing traffic resets and the new period applies. Editing the current
+  `ends_at` does move the due moment.
+- At `ends_at` with no registered renewal the system itself blocks the
+  service in all three modes (`expiry_blocked`). Renewal after that
+  expiry-block collects first, resets traffic, unblocks immediately and
+  starts the new period at the renewal moment (blocked days do not count).
+  A manual block is never auto-restored by renewal or manual reset, although
+  the traffic reset still applies to it.
+- Statuses: `active`, `limited`, `blocked`, `inactive`, `ended`, `deleted`.
+  `ended` is manual/API only: it runs the device teardown shell
+  (`ended_shell`); success becomes `deleted`, failure stays `ended` for
+  retry. Deleted services are excluded from the default list and reachable
+  with `status=deleted`. No traffic is collected for blocked, ended, deleted
+  or inactive services; limited services still collect.
+- Staff actions (by id): `POST /api/v1/services/{id}/renew/`
+  `{next_starts_at, next_ends_at}`, `POST .../reset-traffic/` (manual reset:
+  collect at this moment first, then zero usage, clear purchased extra
+  traffic and lift any limit; dates and pending renewal untouched; NfSen
+  failure returns `collect_failed` and nothing resets), `POST .../end/`.
+- Public web-service actions (by service code, Bearer token):
+  `POST /api/v1/services/{service_code}/renew/` (`services.write`),
+  `.../end/`, `.../limit/', `.../block/`, `.../unlimit/`,
+  `.../unblock/` (`services.control`), `.../add-traffic/`
+  (`services.add_traffic`).
+  In-panel docs, fa/en PDF and the Postman file are generated from
+  `core/docs_data.py`.
 
 ## Local run (SQLite for development only)
 ```bash
@@ -24,11 +67,22 @@ FLOWDS_DB_ENGINE=sqlite FLOWDS_REDIS_CACHE=0 .venv/bin/python manage.py runserve
 Set env from `.env.example` (MySQL 9, Redis, SECRET_KEY, allowed hosts), then:
 ```bash
 .venv/bin/python manage.py migrate
-.venv/bin/gunicorn config.wsgi:application --bind 127.0.0.1:8000 --no-server-header
-.venv/bin/celery -A config worker -l info
-.venv/bin/celery -A config beat -l info
+.venv/bin/gunicorn config.wsgi:application --bind 127.0.0.1:8001 --no-server-header
+# Production runs three separate workers (systemd: flowds-celery,
+# flowds-scheduler, flowds-alerts) so the 1-second dispatch tick is
+# never starved by collection/alert SSH/SMTP work. Manual equivalent:
+.venv/bin/celery -A config.celery:app worker -l info --concurrency=2 --prefetch-multiplier=1 --hostname=collect@%h -Q collect
+.venv/bin/celery -A config.celery:app worker -l info --concurrency=1 --prefetch-multiplier=1 --hostname=scheduler@%h -Q scheduler
+.venv/bin/celery -A config.celery:app worker -l info --concurrency=1 --prefetch-multiplier=1 --hostname=alerts@%h -Q alerts
+.venv/bin/celery -A config.celery:app beat -l info
 ```
 Nginx in front with `server_tokens off`; Angular static served by Nginx.
+Production installs use `installation/install.sh` (see `../INSTALL.fa.md`):
+English-only ticking-step terminal output, package output in
+`/var/log/flowds-install.log`, server time zone `Asia/Tehran` with NTP, and
+update/repair by fetching the freshest installer then running it with
+`--repair`. Login captcha: Google and custom captcha can both be enabled at
+once, and the custom captcha accepts Persian/Arabic digits.
 
 ## Tests
 ```bash

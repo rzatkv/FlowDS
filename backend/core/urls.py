@@ -1,3 +1,4 @@
+from django.http import JsonResponse
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
@@ -58,6 +59,14 @@ _service_renew = _dispatch(
 _service_end = _dispatch(
     views_main.ServiceViewSet.as_view({"post": "end"}),
     views_public.PublicEndServiceView.as_view(), code_kwarg="service_code")
+def _not_public(request, *args, **kwargs):
+    """Manual reset is a panel-only feature; the web service has no such method."""
+    return JsonResponse({"detail": "Not found."}, status=404)
+
+
+_service_reset_traffic = _dispatch(
+    views_main.ServiceViewSet.as_view({"post": "reset_traffic"}),
+    _not_public, code_kwarg="service_code")
 
 urlpatterns = [
     # Web-service API lives under /api/v1/ too (Bearer API key).
@@ -69,6 +78,7 @@ urlpatterns = [
     path("services/<str:service_code>/add-traffic/", _service_add_traffic),
     path("services/<str:service_code>/renew/", _service_renew),
     path("services/<str:service_code>/end/", _service_end),
+    path("services/<str:service_code>/reset-traffic/", _service_reset_traffic),
     path("services/<str:service_code>/limit/", views_public.PublicLimitServiceView.as_view()),
     path("services/<str:service_code>/block/", views_public.PublicBlockServiceView.as_view()),
     path("services/<str:service_code>/unlimit/", views_public.PublicUnlimitServiceView.as_view()),

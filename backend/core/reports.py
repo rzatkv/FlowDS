@@ -150,11 +150,14 @@ def make_api_docs_pdf(payload, lang="fa"):
     def code_block(text):
         lines = [Paragraph(esc(ln).replace(" ", "&nbsp;") or "&nbsp;", st["code"])
                  for ln in str(text).splitlines()]
-        table = Table([[lines]], colWidths=[doc.width])
+        # One row per line so long samples split across pages instead
+        # of leaving half a page empty.
+        table = Table([[line] for line in lines], colWidths=[doc.width])
         table.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#eef3f8")),
             ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#b9c4d0")),
-            ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+            ("TOPPADDING", (0, 0), (-1, 0), 6), ("BOTTOMPADDING", (0, -1), (-1, -1), 6),
+            ("TOPPADDING", (0, 1), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -2), 0),
             ("LEFTPADDING", (0, 0), (-1, -1), 8), ("RIGHTPADDING", (0, 0), (-1, -1), 8),
         ]))
         return table
@@ -185,7 +188,11 @@ def make_api_docs_pdf(payload, lang="fa"):
              para(L("آدرس پایه:", "Base URL:") + " " + payload["base_url"]),
              para(L("احراز هویت", "Authentication"), "h"),
              para(payload["auth_text"][lang]), Spacer(1, 2 * mm),
-             code_block("Authorization: Bearer <token>"),
+             code_block("Authorization: Bearer <token>")]
+    if payload.get("lifecycle"):
+        story += [para(L("دوره و وضعیت سرویس", "Service period and status"), "h"),
+                  para(payload["lifecycle"][lang])]
+    story += [
              para(L("دسترسی‌ها", "Permissions"), "h"),
              para(L("هر کلید وب‌سرویس یک نقش دارد و فقط متدهایی را می‌تواند صدا بزند که دسترسی آن‌ها در نقشش باشد.",
                     "Each web-service key has a role and may call only the methods whose permission is in that role.")),
@@ -198,8 +205,11 @@ def make_api_docs_pdf(payload, lang="fa"):
     for e in payload["endpoints"]:
         story.append(KeepTogether([
             para(e["title_fa"] if fa else e["title_en"], "h3"),
-            code_block(f"{e['method']} {e['path']}\n{L('دسترسی', 'Permission')}: {e['permission']}"
-                       if not fa else f"{e['method']} {e['path']}\nPermission: {e['permission']}"),
+            code_block(f"{e['method']} {e['path']}"),
+            Spacer(1, 1.5 * mm),
+            # Label in the document language (the fa PDF is fully
+            # Persian); only the permission code itself stays Latin.
+            para(L("دسترسی لازم: ", "Required permission: ") + e["permission"]),
             Spacer(1, 1.5 * mm),
             para(e.get("desc_fa" if fa else "desc_en", "")),
         ]))
@@ -214,7 +224,7 @@ def make_api_docs_pdf(payload, lang="fa"):
               data_table([L("کد", "Code"), L("توضیح", "Description")],
                          [[code, fa_desc if fa else en_desc]
                           for code, fa_desc, en_desc in payload["errors"]],
-                         [doc.width * 0.18, doc.width * 0.82]),
+                         [doc.width * 0.30, doc.width * 0.70]),
               Spacer(1, 3 * mm), para(payload["notes"][lang])]
     doc.build(story)
     return buf.getvalue()

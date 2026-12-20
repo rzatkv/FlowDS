@@ -566,6 +566,21 @@ class FlowDSTests(TestCase):
         service.refresh_from_db()
         self.assertEqual(service.extra_traffic_bytes, 250)
 
+    def test_manual_reset_is_panel_only(self):
+        # Manual reset has no web-service method: an API key gets 404 and
+        # the docs/Postman payloads never list a reset-traffic endpoint.
+        service = self.make_service()
+        raw = self._api_key(["services.control"])
+        r = APIClient().post(
+            f"/api/v1/services/{service.service_code}/reset-traffic/", {},
+            format="json", HTTP_AUTHORIZATION=f"Bearer {raw}")
+        self.assertEqual(r.status_code, 404)
+        r = self.client.get("/api/v1/api-docs/")
+        self.assertNotIn("reset-traffic", str(r.data))
+        self.assertIn("lifecycle", r.data)
+        r = self.client.get("/api/v1/api-docs/postman/")
+        self.assertNotIn("reset-traffic", r.content.decode())
+
     # reports / stats / docs
     def test_reports_and_stats(self):
         self.make_service(used_bytes=400)
