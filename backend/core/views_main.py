@@ -30,7 +30,7 @@ from .serializers import (ApiKeySerializer, ApiRoleSerializer, CustomerSerialize
                           MonitorSerializer, ServiceSerializer, ShellSerializer, StaffRoleSerializer,
                           StaffSerializer, TerminalLogSerializer, TrafficAlertSerializer,
                           TrafficPurchaseSerializer)
-from .periods import end_service, renew_service
+from .periods import SnapshotUnavailable, end_service, renew_service
 from .shellrules import terminal_blocked, validate_shell
 from .stats import chart_data, stats_cards
 from .tasks import collect_monitor, jalali_month_start
@@ -437,6 +437,8 @@ class ServiceViewSet(BaseViewSet):
             result, _ = renew_service(service, starts, ends)
         except ValueError as exc:
             return error_response(request, "validation_error", 400, field=str(exc))
+        except SnapshotUnavailable as exc:
+            return error_response(request, "collect_failed", 502, diagnostic=str(exc))
         log("admin", request.user.username, f"renew service {service.server_name}",
             result, request)
         data = self.get_serializer(service).data

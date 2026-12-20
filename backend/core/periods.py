@@ -13,10 +13,13 @@ Rules (Reza, 2026-12-20):
   only on shell success does the service become deleted.
 
 Collection accounting: usage counts from the current period anchor.
-NfSen answers whole days, so when the anchor moves we snapshot the
-cumulative counter as baseline_bytes and collection reports
-cumulative-from-anchor-date minus baseline (floored at 0), so pre-reset
-usage can never resurrect after a reset.
+NfSen answers whole days, so at the reset moment we first collect from
+NfSen and snapshot the cumulative counter as baseline_bytes; only then
+does the reset apply. Collection reports cumulative-from-anchor-date
+minus baseline (floored at 0), so pre-reset usage can never resurrect
+after a reset. If that collect fails, the reset waits for the next tick
+instead of guessing a baseline (Reza, 2026-12-20: «همون لحظه ریست
+جمع آوری کن بخون بعد ریست کن»).
 """
 import logging
 from datetime import datetime, time
@@ -55,27 +58,32 @@ def _cumulative(item, calc):
     return {"download": download, "upload": upload, "both": total}[calc]
 
 
+class SnapshotUnavailable(Exception):
+    """NfSen did not answer the reset-moment collect; reset must wait."""
+
+
 def _snapshot_baseline(service, new_anchor_at):
-    """Cumulative counter to subtract after the anchor moves to new_anchor_at.
+    """Collect from NfSen right now; cumulative counter to subtract after
+    the anchor moves to new_anchor_at.
 
     Asks NfSen for the cumulative from the new anchor's local date (same
     day: includes pre-reset traffic of that day, exactly what must be
-    excluded). Falls back to the last collected cumulative when the
-    anchor date is unchanged, else 0, if NfSen is unreachable.
+    excluded). Raises SnapshotUnavailable when NfSen is unreachable or
+    returns no row for the interface — the caller postpones the reset
+    to the next tick rather than resetting on a guessed baseline.
     """
     new_date = timezone.localtime(new_anchor_at).date()
     try:
         results = nfsen.collect_batch(service.monitor, [service.full_interface],
                                       new_date.isoformat(),
                                       timezone.localdate().isoformat())
-        for item in results:
-            if (item.get("interface") or item.get("name") or "") == service.full_interface:
-                return _cumulative(item, service.traffic_calc)
     except Exception as exc:
-        logger.warning("baseline snapshot failed for %s: %s", service.server_name, exc)
-    if anchor_date(service) == new_date:
-        return service.last_cumulative_bytes
-    return 0
+        raise SnapshotUnavailable(str(exc)) from exc
+    for item in results:
+        if (item.get("interface") or item.get("name") or "") == service.full_interface:
+            return _cumulative(item, service.traffic_calc)
+    raise SnapshotUnavailable(
+        f"no NfSen row for {service.full_interface}")
 
 
 def reset_traffic(service, anchor_at, baseline=None):
@@ -121,11 +129,14 @@ def renew_service(service, next_starts_at=None, next_ends_at=None, now=None):
         end = next_ends_at
         if end is not None and end <= start:
             raise ValueError("next_ends_at")
+        # Collect at this moment first; if NfSen does not answer, the
+        # renewal is not applied on a guessed baseline.
+        baseline = _snapshot_baseline(service, start)
         service.next_starts_at = start
         service.next_ends_at = end
         service.save(update_fields=["next_starts_at", "next_ends_at", "updated_at"])
         _apply_next_period(service)
-        reset_traffic(service, start)
+        reset_traffic(service, start, baseline=baseline)
         log("system", "system", f"service renewed {service.server_name}",
             f"{start} .. {end}")
         return "applied", None
@@ -184,9 +195,19 @@ def process_service_periods(now=None):
     for service in due:
         if service.next_ends_at is not None:
             due_at = service.ends_at
+            baseline = None
+            if service.reset_mode == "billing":
+                try:
+                    # Collect at the reset moment first, then reset.
+                    baseline = _snapshot_baseline(service, due_at)
+                except SnapshotUnavailable as exc:
+                    # Renewal stays pending; next tick collects again.
+                    log("system", "system",
+                        f"billing reset postponed {service.server_name}", str(exc))
+                    continue
             _apply_next_period(service)
             if service.reset_mode == "billing":
-                reset_traffic(service, due_at)
+                reset_traffic(service, due_at, baseline=baseline)
                 counts["billing_reset"] += 1
             elif service.status == "limited":
                 restore_service(service)

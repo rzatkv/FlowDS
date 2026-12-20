@@ -83,6 +83,26 @@ class PeriodTests(TestCase):
         self.assertIsNone(s.next_ends_at)
         self.assertEqual(s.baseline_bytes, 900)
 
+    def test_billing_reset_waits_for_reset_moment_collect(self):
+        # Collect at the reset moment first, then reset: if NfSen does
+        # not answer, nothing resets and the renewal stays pending.
+        s = self.make_service()
+        renew_service(s, dt(2027, 1, 21), dt(2027, 2, 20), now=dt(2027, 1, 10))
+        with patch("core.periods.nfsen.collect_batch",
+                   side_effect=RuntimeError("nfsen down")):
+            counts = process_service_periods(now=dt(2027, 1, 21))
+        s.refresh_from_db()
+        self.assertEqual(counts["billing_reset"], 0)
+        self.assertEqual((s.used_bytes, s.extra_traffic_bytes), (900, 500))
+        self.assertEqual(s.ends_at, dt(2027, 1, 21))
+        self.assertEqual(s.next_ends_at, dt(2027, 2, 20))  # still pending
+        # Next tick NfSen answers: collect first, then reset exactly.
+        counts = process_service_periods(now=dt(2027, 1, 21, 11))
+        s.refresh_from_db()
+        self.assertEqual(counts["billing_reset"], 1)
+        self.assertEqual((s.used_bytes, s.baseline_bytes), (0, 900))
+        self.assertEqual(s.ends_at, dt(2027, 2, 20))
+
     def test_block_at_due_without_renewal_all_modes(self):
         for i, mode in enumerate(("billing", "jalali_monthly", "none")):
             s = self.make_service(service_code=f"S{i}", reset_mode=mode,

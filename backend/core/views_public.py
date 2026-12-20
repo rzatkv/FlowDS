@@ -10,7 +10,7 @@ from .common import (_shell_ok, log, run_initial_or_delete, run_shell_execution,
                      restore_service, control_service)
 from .messages import error_response
 from .models import ApiKey, Customer, Service, TrafficPurchase
-from .periods import end_service, renew_service
+from .periods import SnapshotUnavailable, end_service, renew_service
 from .pagination import StandardPagination
 from .serializers import (CustomerSerializer, ExecutionSerializer, ServiceSerializer,
                           TrafficPurchaseSerializer)
@@ -268,6 +268,8 @@ class PublicRenewServiceView(PublicView):
             result, _ = renew_service(service, starts, ends)
         except ValueError as exc:
             return error_response(request, "validation_error", 400, field=str(exc))
+        except SnapshotUnavailable as exc:
+            return error_response(request, "collect_failed", 502, diagnostic=str(exc))
         log("api", request.api_key.name, f"renew {service.server_name}", result, request)
         data = ServiceSerializer(service).data
         data["renewal"] = result
