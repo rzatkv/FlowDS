@@ -88,7 +88,7 @@ def terminal_blocked(command):
 
 
 def parse_ip_addresses(value):
-    """Validate a service IP list: comma-separated IPs or CIDRs only.
+    """Validate a service IP list: IPs or CIDRs separated by comma, semicolon or newline.
 
     Returns the normalized list (as entered, whitespace trimmed). Raises
     ValueError on anything else — in particular CR/LF or extra words,
@@ -96,7 +96,7 @@ def parse_ip_addresses(value):
     (`ip address <value>`) and inject arbitrary device commands.
     """
     ips = []
-    for part in (value or "").split(","):
+    for part in re.split(r"[,;\r\n]+", value or ""):
         part = part.strip()
         if not part:
             continue

@@ -1592,6 +1592,13 @@ class AuditFixTests(TestCase):
                 "device": self.device.id, "monitor": self.monitor.id}, format="json")
             self.assertEqual(r.status_code, 400, (bad, r.data))
             self.assertIn("ip_addresses", r.data["fields"])
+        r = self.client.post("/api/v1/services/", {
+            "service_code": "Sip", "server_name": "srv-ip",
+            "ip_addresses": "172.16.1.41/30\n89.33.129.193/29, 172.16.1.49/30",
+            "interface_type": "Port-channel", "interface_name": "2.1",
+            "bandwidth_mbps": 100, "monthly_traffic_bytes": 1000,
+            "device": self.device.id, "monitor": self.monitor.id}, format="json")
+        self.assertIn(r.status_code, (200, 201), r.data)
         service = self.make_service()
         service.server_name = "srv\nreload"
         lines = render_shell("interface %interface_name%\ndescription %description%",

@@ -546,9 +546,9 @@ class ServiceSerializer(serializers.ModelSerializer):
         # IPs/CIDRs may pass, never free text (command injection).
         try:
             ips = parse_ip_addresses(value)
-        except ValueError:
+        except ValueError as exc:
             raise serializers.ValidationError(
-                "آدرس‌های IP باید IP یا CIDR معتبر و با کاما جدا شده باشند") from None
+                f"آدرس‌های IP باید IP یا CIDR معتبر و با کاما جدا شده باشند؛ ورودی نامعتبر: {exc}") from None
         return ", ".join(ips)
 
     def validate_service_code(self, value):
