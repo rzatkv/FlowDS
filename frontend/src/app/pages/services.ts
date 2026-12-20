@@ -17,6 +17,8 @@ interface ServiceItem {
   bandwidth_mbps: number;
   monthly_traffic_bytes: number;
   monthly_traffic_gb?: number;
+  extra_traffic_bytes?: number;
+  total_bytes?: number;
   used_gb?: number;
   remaining_gb?: number;
   traffic_calc: string;
@@ -184,7 +186,7 @@ const ENGLISH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
                   </td>
                   <td class="mono" dir="ltr" style="white-space:nowrap">{{ s.interface_type }}{{ s.interface_name }}</td>
                   <td class="mono" dir="ltr">{{ i18n.num(s.bandwidth_mbps) }}m</td>
-                  <td><bdi dir="ltr">{{ i18n.bytes(s.monthly_traffic_bytes) }}</bdi></td>
+                  <td><bdi dir="ltr">{{ i18n.bytes((s.total_bytes ?? (s.monthly_traffic_bytes + (s.extra_traffic_bytes ?? 0)))) }}</bdi>@if ((s.extra_traffic_bytes ?? 0) > 0) { <div class="muted">{{ i18n.t('خریداری‌شده:', 'Purchased:') }} <bdi dir="ltr">{{ i18n.bytes(s.extra_traffic_bytes ?? 0) }}</bdi></div> }</td>
                   <td style="min-width:170px">
                     <div>{{ i18n.t('مصرف‌شده:', 'Used:') }} <bdi dir="ltr">{{ i18n.bytes(s.used_bytes) }}</bdi></div>
                     <div>{{ i18n.t('باقی‌مانده:', 'Remaining:') }} <bdi dir="ltr">{{ remainingText(s) }}</bdi></div>
@@ -1118,7 +1120,7 @@ export class ServicesPage {
                   <td>{{ s.customer_name || s.customer_code || '—' }}</td>
                   <td class="mono" dir="ltr" style="white-space:nowrap">{{ s.interface_type }}{{ s.interface_name }}</td>
                   <td class="mono" dir="ltr">{{ i18n.num(s.bandwidth_mbps) }}m</td>
-                  <td><bdi dir="ltr">{{ i18n.bytes(s.monthly_traffic_bytes) }}</bdi></td>
+                  <td><bdi dir="ltr">{{ i18n.bytes((s.total_bytes ?? (s.monthly_traffic_bytes + (s.extra_traffic_bytes ?? 0)))) }}</bdi>@if ((s.extra_traffic_bytes ?? 0) > 0) { <div class="muted">{{ i18n.t('خریداری‌شده:', 'Purchased:') }} <bdi dir="ltr">{{ i18n.bytes(s.extra_traffic_bytes ?? 0) }}</bdi></div> }</td>
                   <td style="min-width:170px">
                     <div>{{ i18n.t('مصرف‌شده:', 'Used:') }} <bdi dir="ltr">{{ i18n.bytes(s.used_bytes) }}</bdi></div>
                     <div>{{ i18n.t('باقی‌مانده:', 'Remaining:') }} <bdi dir="ltr">{{ remainingText(s) }}</bdi></div>
