@@ -82,13 +82,24 @@ def verify_captcha(request):
     settings = SystemSettings.load()
     data = request.data or {}
     if settings.captcha_custom_enabled:
-        cid, answer = data.get("captcha_id"), data.get("captcha_answer") or data.get("captcha")
+        cid, answer = data.get("captcha_id"), data.get("captcha_answer")
+        legacy = data.get("captcha")
+        if isinstance(legacy, dict):  # older frontend sent {id, code}
+            cid = cid or legacy.get("id")
+            answer = answer or legacy.get("code")
+        elif answer is None and isinstance(legacy, str):
+            answer = legacy
+        # Accept Persian/Arabic digits and stray spaces; answer is upper-case.
+        answer = str(answer or "").translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
+        answer = "".join(answer.split()).upper()
         challenge = CaptchaChallenge.objects.filter(pk=cid, expires_at__gt=timezone.now()).first() if cid else None
-        if not challenge or challenge.answer_hash != hashlib.sha256(str(answer or "").upper().encode()).hexdigest():
+        if not challenge or challenge.answer_hash != hashlib.sha256(answer.encode()).hexdigest():
             return "کپچا اشتباه است"
         challenge.delete()
     if settings.captcha_google_enabled:
-        token = data.get("captcha_token") or data.get("recaptcha_token") or data.get("captcha")
+        token = data.get("captcha_token") or data.get("recaptcha_token")
+        if not token and isinstance(data.get("captcha"), str):
+            token = data.get("captcha")
         secret = decrypt(settings.google_secret_enc)
         if not token:
             return "کپچا لازم است"

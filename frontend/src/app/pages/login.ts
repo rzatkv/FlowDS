@@ -413,9 +413,12 @@ export class LoginPage implements OnInit {
     this.busy.set(true);
     this.fields = {}; this.loginError.set('');
     const body: Record<string, unknown> = { username: this.username, password: this.password };
-    if (this.settings()?.custom_captcha_enabled) body['captcha'] = { id: this.captchaId, code: this.captcha };
+    if (this.settings()?.custom_captcha_enabled) {
+      body['captcha_id'] = this.captchaId;
+      body['captcha_answer'] = this.captcha.trim();
+    }
     const g = (window as unknown as { grecaptcha?: { getResponse: () => string } }).grecaptcha;
-    if (this.settings()?.google_captcha_enabled && g) body['captcha'] = g.getResponse();
+    if (this.settings()?.google_captcha_enabled && g) body['captcha_token'] = g.getResponse();
     this.api.post<LoginResult>('auth/login/', body).subscribe({
       next: (r) => this.handleResult(r),
       error: (e: ApiError) => { this.busy.set(false); this.fields = e.fields; this.loginError.set(e.detail); if (this.settings()?.custom_captcha_enabled) this.loadCaptcha(); },

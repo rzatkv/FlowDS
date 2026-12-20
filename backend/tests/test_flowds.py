@@ -8,7 +8,7 @@ from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from core.crypto import encrypt
-from core.models import (ApiKey, ApiRole, Customer, Device, DeviceOperations, Execution,
+from core.models import (ApiKey, ApiRole, CaptchaChallenge, Customer, Device, DeviceOperations, Execution,
                          LogEntry, Monitor, Service, Shell, StaffProfile, StaffRole,
                          SystemSettings, TrafficAlert, TrafficPurchase, TrafficSample)
 from core import sshutil
@@ -53,6 +53,40 @@ class FlowDSTests(TestCase):
         self.assertIn("access", r.data)
         r = self.client.get("/api/v1/auth/me/")
         self.assertEqual(r.data["username"], "admin")
+
+    def test_login_custom_captcha(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        settings = SystemSettings.load()
+        settings.captcha_custom_enabled = True
+        settings.save()
+        c = APIClient()
+
+        def challenge(answer):
+            return CaptchaChallenge.objects.create(
+                answer_hash=hashlib.sha256(answer.encode()).hexdigest(),
+                expires_at=timezone.now() + timedelta(minutes=5))
+
+        # Current frontend shape: captcha_id + captcha_answer (lowercase ok).
+        ch = challenge("AB3K9")
+        r = c.post("/api/v1/auth/login/",
+                   {"username": "admin", "password": "password123",
+                    "captcha_id": ch.id, "captcha_answer": "ab3k9"}, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        # Legacy frontend shape {id, code} with Persian digits also works.
+        ch = challenge("AB349")
+        r = c.post("/api/v1/auth/login/",
+                   {"username": "admin", "password": "password123",
+                    "captcha": {"id": ch.id, "code": "AB۳۴۹"}}, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        # Wrong answer still rejected.
+        ch = challenge("AB3K9")
+        r = c.post("/api/v1/auth/login/",
+                   {"username": "admin", "password": "password123",
+                    "captcha_id": ch.id, "captcha_answer": "XXXXX"}, format="json")
+        self.assertEqual(r.status_code, 400)
 
     def test_avatar_upload_and_read(self):
         import tempfile
