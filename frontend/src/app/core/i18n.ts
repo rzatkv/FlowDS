@@ -219,11 +219,15 @@ export class I18n {
       && !/(Z|[+-]\d{2}:?\d{2})$/i.test(iso.trim());
     const d = naive ? new Date(panelWallTimeToUtcMs(iso)) : new Date(iso);
     if (Number.isNaN(d.getTime())) return iso;
+    // The fa locale puts a Persian comma between date and time; inside an
+    // RTL cell with Latin digits the bidi algorithm moves it to the far
+    // left ("،1405/09/29 12:44"). A plain space renders in place.
     return new Intl.DateTimeFormat(LOCALES[this.lang()], withTime
       ? { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit',
           minute: '2-digit', hourCycle: 'h23', timeZone: PANEL_TIME_ZONE }
       : { year: 'numeric', month: '2-digit', day: '2-digit',
-          timeZone: PANEL_TIME_ZONE }).format(d);
+          timeZone: PANEL_TIME_ZONE }).format(d)
+      .replace(this.lang() === 'fa' || this.lang() === 'ar' ? /[,،]/g : /$^/, ' ');
   }
 }
 

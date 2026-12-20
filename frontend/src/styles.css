@@ -287,8 +287,11 @@ table.tbl th,table.tbl td{padding:14px 16px}
 table.tbl tbody tr:nth-child(even){background:color-mix(in srgb,var(--accent) 3%,transparent)}
 table.tbl tbody tr:hover{background:color-mix(in srgb,var(--accent) 9%,transparent)}
 .badge{padding:5px 12px;white-space:nowrap}
-.ops{gap:7px;flex-wrap:nowrap}
-@media (max-width:900px){.ops{flex-wrap:wrap}}
+/* Row actions wrap inside their cell: a nowrap row of 4+ buttons made the
+   table wider than its card and pushed buttons outside the card edge. */
+.ops{gap:7px;flex-wrap:wrap;max-width:100%}
+table.tbl td:has(.ops){min-width:0}
+.ops .btn{white-space:normal;text-align:center}
 .tabs{border-radius:18px}
 .tab-btn{padding:11px 18px}
 .empty{padding:48px 22px;font-weight:600}
