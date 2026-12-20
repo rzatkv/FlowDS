@@ -106,15 +106,22 @@ assert.deepEqual(todayJalali(), toJalaali(tg.gy, tg.gm, tg.gd));
 assert.match(i18nSrc, /timeZone: PANEL_TIME_ZONE/);
 assert.match(i18nSrc, /panelWallTimeToUtcMs/);
 
-// Web-service docs: 18 endpoint cards incl. the customer-exists check
+// Web-service docs: 19 endpoint cards incl. the customer-exists check
+// and the service-usage method (services.read; charts charts.read)
 // (customers.read), the help section mentions it, and the demo answers it
 // with a real 400 for a wrong parameter count.
 const apisSrc = readFileSync(new URL('../src/app/pages/apis.ts', import.meta.url), 'utf8');
-assert.equal([...apisSrc.matchAll(/^\s+id: '[a-z-]+', method:/gm)].length, 18);
+assert.equal([...apisSrc.matchAll(/^\s+id: '[a-z-]+', method:/gm)].length, 19);
+assert.match(apisSrc, /id: 'service-usage', method: 'GET', path: 'services\/SRV-2001\/usage\/', permission: 'services\.read'/);
+assert.match(apisSrc, /id: 'charts'[^}]*permission: 'charts\.read'/s);
 assert.match(apisSrc, /id: 'customer-exists', method: 'GET', path: 'customers\/exists\/\?customer_code=/);
 assert.match(apisSrc, /'customer-exists'[^}]*permission: 'customers\.read'/s);
 const helpSrc = readFileSync(new URL('../src/app/pages/help.ts', import.meta.url), 'utf8');
 assert.match(helpSrc, /customer-exists method with exactly one of the customer code, email or phone/);
+// API role form: services.control (limit/block/unlimit/unblock/end) is
+// selectable; legacy traffic.read (no method requires it) is not.
+assert.match(apisSrc, /code: 'services\.control'/);
+assert.doesNotMatch(apisSrc, /code: 'traffic\.read'/);
 assert.match(helpSrc, /متد بررسی وجود مشتری با دقیقاً یکی از شناسه مشتری، ایمیل یا شماره همراه/);
 const demoSrc = readFileSync(new URL('../src/app/core/demo.ts', import.meta.url), 'utf8');
 assert.match(demoSrc, /seg === 'customers\/exists'/);

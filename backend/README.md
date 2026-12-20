@@ -39,6 +39,13 @@ remaining are always reported separately (`used_bytes`/`used_display` and
   starts the new period at the renewal moment (blocked days do not count).
   A manual block is never auto-restored by renewal or manual reset, although
   the traffic reset still applies to it.
+- Renewal result is precise: `pending` only when the current `ends_at` is
+  in the future and the service is not expiry-blocked -- the next period is
+  registered only, applied at `ends_at`, the due reset/block are unchanged,
+  and `next_ends_at` is required and must be after the next period start.
+  `applied` when `ends_at` is empty, already passed, or the service is
+  expiry-blocked -- immediate (collect first, traffic reset, expiry unblock
+  if expiry-blocked; a manual block stays) and `next_ends_at` is optional.
 - Statuses: `active`, `limited`, `blocked`, `inactive`, `ended`, `deleted`.
   `ended` is manual/API only: it runs the device teardown shell
   (`ended_shell`); success becomes `deleted`, failure stays `ended` for
@@ -56,6 +63,16 @@ remaining are always reported separately (`used_bytes`/`used_display` and
   `GET /api/v1/monitors/`
   (`id,device_name,collect_interval_minutes,last_test_ok,last_collected_at`)
   -- the numeric `device`/`monitor` ids for create-service come from these.
+  A monitor has no link to a device in the model: `device_name` is only the
+  NfSen source-name label, and the monitor is always selected separately per
+  service, independently of the device -- pick the monitor whose NfSen
+  source (`device_name`) matches the router.
+- Public create-service (`POST /api/v1/services/`): `device` and `monitor`
+  are both required numeric ids (from `GET /api/v1/devices/` and
+  `GET /api/v1/monitors/`); `customer` is optional and may be `null`, and
+  when sent it must be the numeric internal customer id (the `id` from
+  `GET /api/v1/customers/` or the exists response), not `customer_code`.
+  `customer_code` is used in URLs, filters, the exists check and charts.
 - Public web-service customer-existence check (`customers.read`):
   `GET /api/v1/customers/exists/` with exactly one of `customer_code`
   (exact), `email` (case-insensitive, stripped) or `phone` (exact after
@@ -64,7 +81,16 @@ remaining are always reported separately (`used_bytes`/`used_display` and
   The response is `{"exists": true, "customer": {"id", "customer_code",
   "full_name"}}` or `{"exists": false, "customer": null}` -- email,
   phone and company name are never returned. The public web service
-  has 18 methods in total.
+  has 19 methods in total. Service usage: `GET /api/v1/services/{service_code}/usage/` (`services.read`) returns quota/extra/total/used/remaining in bytes+GiB+display and percent used; chart data per service is `GET /api/v1/charts/?service={service_code}` (`charts.read`). Customer creation stores `phone` exactly as
+  given, with no normalization on save; only the exists check normalizes
+  both the stored and the queried value (Persian/Arabic digits to Latin,
+  spaces removed) before the exact comparison.
+- Public add-traffic: `gb` may be decimal; `bytes` must be a positive
+  integer and decimal `bytes` are rejected (`traffic_amount_invalid`);
+  when both are sent, `gb` wins and `bytes` is ignored.
+- Public charts and purchases: the `service` (service code) and `customer`
+  (customer code) filters combine with AND and neither takes priority;
+  an unknown service or customer code returns an empty result.
 - Public web-service actions (by service code, Bearer token):
   `POST /api/v1/services/{service_code}/renew/` (`services.write`),
   `.../end/`, `.../limit/', `.../block/`, `.../unlimit/`,
@@ -72,6 +98,14 @@ remaining are always reported separately (`used_bytes`/`used_display` and
   (`services.add_traffic`).
   In-panel docs, fa/en PDF and the Postman file are generated from
   `core/docs_data.py`.
+- Selectable web-service role permissions in the panel are the eight
+  codes the public methods require (`customers.read`,
+  `customers.write`, `services.read`, `services.write`,
+  `services.add_traffic`, `services.control`, `charts.read`,
+  `purchases.read`). `traffic.read` is legacy and unused: no method
+  requires it and it is not selectable for new roles, but backend
+  validation still accepts it so existing roles/keys holding it
+  validate and can be edited.
 
 ## Local run (SQLite for development only)
 ```bash

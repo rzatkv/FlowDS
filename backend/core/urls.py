@@ -90,6 +90,8 @@ urlpatterns = [
          views_main.CustomerViewSet.as_view({"post": "preview_name"})),
     path("customers/<str:customer_code>/", _customer_detail),
     path("services/", _service_list),
+    path("services/<str:service_code>/usage/",
+         _dispatch(_not_public, views_public.PublicServiceUsageView.as_view())),
     path("services/<str:service_code>/add-traffic/", _service_add_traffic),
     path("services/<str:service_code>/renew/", _service_renew),
     path("services/<str:service_code>/end/", _service_end),

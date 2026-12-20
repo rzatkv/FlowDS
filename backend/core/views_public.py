@@ -18,7 +18,7 @@ from .serializers import (CustomerSerializer, ExecutionSerializer,
 from .stats import chart_data
 from .throttling import PublicApiRateThrottle
 from .tasks import jalali_month_start
-from .units import parse_traffic_amount
+from .units import bytes_to_gb, display as traffic_display, parse_traffic_amount
 
 
 class ApiKeyAuthentication:
@@ -214,6 +214,52 @@ class PublicServiceDetailView(PublicView):
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(serializer.data)
+
+
+class PublicServiceUsageView(PublicView):
+    """Focused read-only usage object for one service (services.read).
+
+    Deleted services still return their last usage, consistent with
+    PATCH detail lookup by service_code (get_object_or_404, no status
+    filter); only an unknown code is 404.
+    """
+    required_api_permission = "services.read"
+
+    def get(self, request, service_code):
+        service = get_object_or_404(
+            Service.objects.select_related("monitor"), service_code=service_code)
+        data = ServiceSerializer(service).data
+        extra = service.extra_traffic_bytes
+        total = service.total_bytes
+        return Response({
+            "service_code": service.service_code,
+            "status": service.status,
+            "traffic_calc": service.traffic_calc,
+            "monthly_traffic_bytes": service.monthly_traffic_bytes,
+            "monthly_traffic_gb": data["monthly_traffic_gb"],
+            "monthly_display": data["monthly_display"],
+            "extra_traffic_bytes": extra,
+            "extra_traffic_gb": bytes_to_gb(extra),
+            "extra_display": traffic_display(extra),
+            "total_bytes": total,
+            "total_gb": bytes_to_gb(total),
+            "total_display": traffic_display(total),
+            "used_bytes": service.used_bytes,
+            "used_gb": data["used_gb"],
+            "used_display": data["used_display"],
+            "remaining_bytes": service.remaining_bytes,
+            "remaining_gb": data["remaining_gb"],
+            "remaining_display": data["remaining_display"],
+            "percent_used": service.percent_used,
+            "reset_mode": service.reset_mode,
+            "starts_at": data["starts_at"],
+            "ends_at": data["ends_at"],
+            "period_start": data["period_start"],
+            "monitor_last_collected_at": (
+                service.monitor.last_collected_at.isoformat()
+                if service.monitor and service.monitor.last_collected_at else None),
+            "updated_at": data["updated_at"],
+        })
 
 
 class PublicAddTrafficView(PublicView):

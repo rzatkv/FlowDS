@@ -620,15 +620,91 @@ class FlowDSTests(TestCase):
         r = c.get("/api/v1/customers/", **auth)
         self.assertEqual(r.status_code, 200, r.data)
         self.assertEqual(r.data["count"], 1)
-        # Docs/Postman list the method (18 public methods in total).
+        # Docs/Postman list the method (19 public methods in total).
         r = self.client.get("/api/v1/api-docs/")
         paths = [e["path"] for e in r.data["endpoints"]]
-        self.assertEqual(len(paths), 18)
+        self.assertEqual(len(paths), 19)
         self.assertTrue(any(p.startswith("/api/v1/customers/exists/")
                             for p in paths), paths)
         self.assertIn("customer_lookup_invalid", str(r.data["errors"]))
         r = self.client.get("/api/v1/api-docs/postman/")
         self.assertIn("/api/v1/customers/exists/", r.content.decode())
+
+
+    def test_public_service_usage_and_charts(self):
+        gib = 1024 ** 3
+        service = self.make_service(monthly_traffic_bytes=10 * gib,
+                                    extra_traffic_bytes=2 * gib,
+                                    used_bytes=3 * gib, reset_mode="none")
+        raw = self._api_key(["services.read", "charts.read"])
+        auth = {"HTTP_AUTHORIZATION": f"Bearer {raw}"}
+        c = APIClient()
+        r = c.get("/api/v1/services/S1/usage/", **auth)
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(r.data["service_code"], "S1")
+        self.assertEqual(r.data["status"], "active")
+        self.assertEqual(r.data["traffic_calc"], "both")
+        self.assertEqual(r.data["monthly_traffic_bytes"], 10 * gib)
+        self.assertEqual(r.data["monthly_traffic_gb"], 10.0)
+        self.assertEqual(r.data["extra_traffic_bytes"], 2 * gib)
+        self.assertEqual(r.data["extra_traffic_gb"], 2.0)
+        self.assertEqual(r.data["total_bytes"], 12 * gib)
+        self.assertEqual(r.data["total_gb"], 12.0)
+        self.assertEqual(r.data["used_bytes"], 3 * gib)
+        self.assertEqual(r.data["used_gb"], 3.0)
+        self.assertEqual(r.data["remaining_bytes"], 9 * gib)
+        self.assertEqual(r.data["remaining_gb"], 9.0)
+        self.assertEqual(r.data["percent_used"], 25.0)
+        self.assertEqual(r.data["reset_mode"], "none")
+        for f in ("monthly_display", "extra_display", "total_display",
+                  "used_display", "remaining_display", "starts_at",
+                  "ends_at", "period_start", "monitor_last_collected_at",
+                  "updated_at"):
+            self.assertIn(f, r.data)
+        # Gates: no token 401, key without services.read 403, unknown 404.
+        self.assertEqual(APIClient().get("/api/v1/services/S1/usage/").status_code, 401)
+        role2 = ApiRole.objects.create(name="customers-only",
+                                       permissions=["customers.read"])
+        raw2 = "flowds_usagegate123"
+        ApiKey.objects.create(name="key2", role=role2,
+                              key_hash=hashlib.sha256(raw2.encode()).hexdigest(),
+                              key_enc=encrypt(raw2))
+        r = APIClient().get("/api/v1/services/S1/usage/",
+                            HTTP_AUTHORIZATION=f"Bearer {raw2}")
+        self.assertEqual(r.status_code, 403)
+        r = c.get("/api/v1/services/NOPE/usage/", **auth)
+        self.assertEqual(r.status_code, 404)
+        # Deleted service still returns last usage (like detail lookup).
+        service.status = "deleted"; service.save(update_fields=["status"])
+        r = c.get("/api/v1/services/S1/usage/", **auth)
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(r.data["status"], "deleted")
+        service.status = "active"; service.save(update_fields=["status"])
+        # Charts per service: only that service, kinds and ranges.
+        other = self.make_service(service_code="S2", server_name="srv-2",
+                                  used_bytes=7 * gib)
+        for kind in ("total", "daily", "monitor"):
+            for rng in ("24h", "7d", "month", "30d"):
+                r = c.get("/api/v1/charts/", {"service": "S1", "kind": kind,
+                                              "range": rng}, **auth)
+                self.assertEqual(r.status_code, 200, (kind, rng, r.data))
+                self.assertIn("labels", r.data); self.assertIn("series", r.data)
+        r = c.get("/api/v1/charts/", {"service": "S1", "kind": "total",
+                                      "range": "30d"}, **auth)
+        flat = [v for s in r.data["series"] for v in s["data"]]
+        self.assertIn(3 * gib, flat)
+        self.assertNotIn(10 * gib, flat)
+        # Charts gate: without charts.read -> 403.
+        r = APIClient().get("/api/v1/charts/", {"service": "S1"},
+                            HTTP_AUTHORIZATION=f"Bearer {raw2}")
+        self.assertEqual(r.status_code, 403)
+        # Docs/Postman list usage (19 methods).
+        r = self.client.get("/api/v1/api-docs/")
+        paths = [e["path"] for e in r.data["endpoints"]]
+        self.assertEqual(len(paths), 19)
+        self.assertTrue(any("usage" in p for p in paths), paths)
+        r = self.client.get("/api/v1/api-docs/postman/")
+        self.assertIn("/api/v1/services/{service_code}/usage/", r.content.decode())
 
     def test_public_add_traffic_purchase(self):
         service = self.make_service()
@@ -654,6 +730,62 @@ class FlowDSTests(TestCase):
         self.assertIn("lifecycle", r.data)
         r = self.client.get("/api/v1/api-docs/postman/")
         self.assertNotIn("reset-traffic", r.content.decode())
+
+    def test_api_role_services_control_and_legacy_traffic_read(self):
+        # services.control gates limit/block/unlimit/unblock/end, so the
+        # panel role form must be able to grant it: role create/update
+        # through the panel API accept it.
+        r = self.client.post("/api/v1/api-roles/",
+                             {"name": "control-role",
+                              "permissions": ["services.control"]},
+                             format="json")
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual(r.data["permissions"], ["services.control"])
+        r = self.client.patch(f"/api/v1/api-roles/{r.data['id']}/",
+                              {"permissions": ["services.read",
+                                               "services.control"]},
+                              format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(r.data["permissions"],
+                         ["services.read", "services.control"])
+        # A key whose role holds services.control passes the control
+        # gate (no shell configured -> skipped, status still limited).
+        service = self.make_service()
+        raw = self._api_key(["services.control"])
+        r = APIClient().post(
+            f"/api/v1/services/{service.service_code}/limit/", {},
+            format="json", HTTP_AUTHORIZATION=f"Bearer {raw}")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(r.data["status"], "limited")
+        # A key without services.control is refused on control methods.
+        role2 = ApiRole.objects.create(name="read-only",
+                                       permissions=["services.read"])
+        raw2 = "flowds_testtoken-control-deny"
+        ApiKey.objects.create(name="key-deny", role=role2,
+                              key_hash=hashlib.sha256(raw2.encode()).hexdigest(),
+                              key_enc=encrypt(raw2))
+        for action in ("block", "unlimit", "unblock", "end"):
+            r = APIClient().post(
+                f"/api/v1/services/{service.service_code}/{action}/", {},
+                format="json", HTTP_AUTHORIZATION=f"Bearer {raw2}")
+            self.assertEqual(r.status_code, 403, (action, r.data))
+        # traffic.read is legacy/unused (no method requires it, not
+        # selectable for new roles) but backend validation keeps it, so
+        # an existing role holding it still validates on update.
+        legacy = ApiRole.objects.create(
+            name="legacy", permissions=["traffic.read", "charts.read"])
+        r = self.client.patch(f"/api/v1/api-roles/{legacy.id}/",
+                              {"name": "legacy-renamed",
+                               "permissions": ["traffic.read", "charts.read"]},
+                              format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(r.data["permissions"],
+                         ["traffic.read", "charts.read"])
+        # Catalog and docs list exactly the same permission codes.
+        from core.docs_data import PERMISSIONS as DOC_PERMISSIONS
+        from core.permissions_catalog import API_PERMISSIONS
+        self.assertEqual([c for c, _fa, _en in DOC_PERMISSIONS],
+                         API_PERMISSIONS)
 
     @patch("core.common.sshutil.run_commands")
     def test_public_devices_and_monitors_list(self, mock_run):
