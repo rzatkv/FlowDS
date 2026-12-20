@@ -633,9 +633,9 @@ function sample(lang: string, ep: Endpoint): string {
       <h2 style="margin-top:0;display:flex;gap:8px;align-items:center"><app-icon name="shield" [size]="22" />{{ i18n.t('احراز هویت', 'Authentication') }}</h2>
       <p>{{ i18n.t('همه درخواست‌ها به وب‌سرویس عمومی باید توکن را به‌صورت Bearer در هدر Authorization بفرستند. توکن همان کلیدی است که در صفحه مدیریت کلیدها ساخته می‌شود و دسترسی آن با نقش وب‌سرویس مشخص می‌شود. توکن را هرگز در آدرس (URL) نفرستید و آن را در لاگ‌ها ثبت نکنید.', 'Every request to the public web service must send the token as a Bearer token in the Authorization header. The token is the key created on the Key Management page, and its access is defined by the web-service role. Never send the token in the URL and never write it to logs.') }}</p>
       <p class="muted">{{ i18n.t('آدرس پایه:', 'Base URL:') }} <span class="mono" dir="ltr">{{ baseUrl() }}</span></p>
-      <div style="position:relative">
+      <div class="code-block">
         <pre class="terminal" dir="ltr" style="overflow:auto;margin:0">Authorization: Bearer &lt;token&gt;</pre>
-        <button type="button" class="btn btn-sm icon-btn" style="position:absolute;inset-inline-end:8px;top:8px"
+        <button type="button" class="btn btn-sm icon-btn copy-btn"
                 (click)="copy('Authorization: Bearer <token>')" [attr.aria-label]="i18n.t('کپی', 'Copy')"><app-icon name="copy" [size]="16" /></button>
       </div>
       <p class="muted" style="margin-bottom:0">{{ i18n.t('پاسخ خطا به شکل {detail, fields} برمی‌گردد و لیست‌ها صفحه‌بندی‌شده‌اند: {count, next, previous, results}.', 'Errors are returned as {detail, fields} and lists are paginated: {count, next, previous, results}.') }}</p>
@@ -674,22 +674,22 @@ function sample(lang: string, ep: Endpoint): string {
 
         @if (ep.request) {
           <h3>{{ i18n.t('نمونه درخواست', 'Request sample') }}</h3>
-          <div style="position:relative">
+          <div class="code-block">
             <pre class="terminal" dir="ltr" style="overflow:auto;margin:0">{{ json(ep.request) }}</pre>
-            <button type="button" class="btn btn-sm icon-btn" style="position:absolute;inset-inline-end:8px;top:8px"
+            <button type="button" class="btn btn-sm icon-btn copy-btn"
                     (click)="copy(json(ep.request))" [attr.aria-label]="i18n.t('کپی', 'Copy')"><app-icon name="copy" [size]="16" /></button>
           </div>
         }
         <h3>{{ i18n.t('نمونه پاسخ', 'Response sample') }}</h3>
-        <div style="position:relative">
+        <div class="code-block">
           <pre class="terminal" dir="ltr" style="overflow:auto;margin:0">{{ json(ep.response) }}</pre>
-          <button type="button" class="btn btn-sm icon-btn" style="position:absolute;inset-inline-end:8px;top:8px"
+          <button type="button" class="btn btn-sm icon-btn copy-btn"
                   (click)="copy(json(ep.response))" [attr.aria-label]="i18n.t('کپی', 'Copy')"><app-icon name="copy" [size]="16" /></button>
         </div>
         <h3>{{ i18n.t('نمونه کد', 'Code sample') }} — {{ lang() }}</h3>
-        <div style="position:relative">
+        <div class="code-block">
           <pre class="terminal" dir="ltr" style="overflow:auto;margin:0">{{ code(ep) }}</pre>
-          <button type="button" class="btn btn-sm icon-btn" style="position:absolute;inset-inline-end:8px;top:8px"
+          <button type="button" class="btn btn-sm icon-btn copy-btn"
                   (click)="copy(code(ep))" [attr.aria-label]="i18n.t('کپی', 'Copy')"><app-icon name="copy" [size]="16" /></button>
         </div>
       </article>

@@ -96,6 +96,9 @@ table.tbl tbody tr:last-child td{border-bottom:none}
 .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;direction:ltr;unicode-bidi:embed}
 .terminal{background:#0B0E1A;color:#D6F5D2;border-radius:16px;padding:16px;font-family:ui-monospace,Menlo,Consolas,monospace;
   font-size:13px;line-height:1.7;white-space:pre-wrap;word-break:break-word;direction:ltr;text-align:left;overflow:auto;max-height:420px}
+.code-block{position:relative;min-width:0}
+.code-block .terminal{padding-right:60px}
+.code-block .copy-btn{position:absolute;right:8px;top:8px}
 .stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:16px}
 .stat-card{position:relative;overflow:hidden}
 .stat-card::after{content:"";position:absolute;inset-inline-end:-34px;top:-34px;width:110px;height:110px;border-radius:50%;
