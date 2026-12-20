@@ -10,7 +10,7 @@ from .models import (ApiKey, ApiRole, CalendarEvent, Customer, Device, EmailTemp
                      TrafficPurchase)
 from .permissions_catalog import ALL_STAFF_CODES, API_PERMISSIONS
 from .shellrules import parse_ip_addresses, validate_shell
-from .units import bytes_to_gb, display as traffic_display, gb_to_bytes
+from .units import bytes_to_gb, display as traffic_display, gb_to_bytes, parse_integer_bytes
 
 User = get_user_model()
 ENGLISH_RE = re.compile(r"[A-Za-z][A-Za-z0-9 _.\-]*")
@@ -488,6 +488,12 @@ class ServiceSerializer(serializers.ModelSerializer):
                 data["reset_mode"] = ("jalali_monthly" if data["reset_monthly"]
                                       in (True, "true", "True", 1) else "none")
             data.pop("reset_monthly", None)
+        if (isinstance(data, dict) and data.get("monthly_traffic_gb") is None
+                and data.get("monthly_traffic_bytes") is not None
+                and parse_integer_bytes(data["monthly_traffic_bytes"]) is None):
+            # DRF IntegerField would silently truncate 1.5 to 1.
+            raise serializers.ValidationError(
+                {"monthly_traffic_bytes": ["ترافیک ماهانه بر حسب بایت باید عدد صحیح باشد"]})
         if isinstance(data, dict) and data.get("monthly_traffic_gb") is not None:
             try:
                 data["monthly_traffic_bytes"] = gb_to_bytes(data.pop("monthly_traffic_gb"))

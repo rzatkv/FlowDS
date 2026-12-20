@@ -1899,3 +1899,23 @@ class TimezoneTests(TestCase):
                      "flowds-alerts", "flowds-celery-beat"):
             text = (root / "deploy" / "systemd" / f"{unit}.service").read_text()
             self.assertIn("Environment=TZ=Asia/Tehran", text, unit)
+
+
+class TrafficAmountParsingTests(TestCase):
+    def test_decimal_bytes_rejected_not_truncated(self):
+        from core.units import parse_traffic_amount
+        self.assertEqual(parse_traffic_amount({"bytes": 1.5}), (0, "bytes"))
+        self.assertEqual(parse_traffic_amount({"bytes": "1.5"}), (0, "bytes"))
+        self.assertEqual(parse_traffic_amount({"bytes": True}), (0, "bytes"))
+
+    def test_integer_bytes_and_decimal_gb_accepted(self):
+        from core.units import GIB, parse_traffic_amount
+        self.assertEqual(parse_traffic_amount({"bytes": 100}), (100, None))
+        self.assertEqual(parse_traffic_amount({"gb": 1.5}),
+                         (int(1.5 * GIB), None))
+
+    def test_decimal_monthly_traffic_bytes_rejected(self):
+        from core.serializers import ServiceSerializer
+        s = ServiceSerializer(data={"monthly_traffic_bytes": 1.5}, partial=True)
+        self.assertFalse(s.is_valid())
+        self.assertIn("monthly_traffic_bytes", s.errors)

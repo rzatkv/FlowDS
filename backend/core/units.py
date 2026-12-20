@@ -65,6 +65,20 @@ def gb_to_bytes(gb):
     return int((number * GIB).to_integral_value())
 
 
+def parse_integer_bytes(raw):
+    """Whole-byte amount or None: fractional values are rejected, never
+    truncated (1.5 and "1.5" are invalid; 100, "100" and 100.0 pass)."""
+    if isinstance(raw, bool) or raw is None:
+        return None
+    try:
+        number = Decimal(str(raw).strip())
+    except Exception:
+        return None
+    if not number.is_finite() or number != number.to_integral_value():
+        return None
+    return int(number)
+
+
 def parse_traffic_amount(data):
     """Add-traffic input: `gb` (GiB, preferred) or legacy `bytes`.
 
@@ -77,10 +91,7 @@ def parse_traffic_amount(data):
             return 0, "gb"
         return (amount, None) if amount > 0 else (0, "gb")
     raw = data.get("bytes", 0) if isinstance(data, dict) else 0
-    if isinstance(raw, bool):
-        return 0, "bytes"
-    try:
-        amount = int(raw)
-    except (TypeError, ValueError):
+    amount = parse_integer_bytes(raw)
+    if amount is None:
         return 0, "bytes"
     return (amount, None) if amount > 0 else (0, "bytes")
