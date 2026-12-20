@@ -211,6 +211,8 @@ export const AR: Record<string, string> = {
   'Bandwidth': 'عرض النطاق الترددي',
   'Monthly traffic': 'حركة المرور الشهرية',
   'Used / remaining': 'المستخدم / المتبقي',
+  'Used:': 'المستخدم:',
+  'Remaining:': 'المتبقي:',
   'Device / monitor': 'الجهاز / المراقب',
   '%': '٪',
   'Add traffic': 'إضافة حركة مرور',

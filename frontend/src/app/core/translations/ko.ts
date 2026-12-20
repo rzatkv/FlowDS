@@ -211,6 +211,8 @@ export const KO: Record<string, string> = {
   'Bandwidth': '대역폭',
   'Monthly traffic': '월간 트래픽',
   'Used / remaining': '사용됨 / 남은 양',
+  'Used:': '사용됨:',
+  'Remaining:': '남은 양:',
   'Device / monitor': '장치 / 모니터',
   '%': '%',
   'Add traffic': '트래픽 추가',

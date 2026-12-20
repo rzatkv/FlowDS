@@ -211,6 +211,8 @@ export const ZH: Record<string, string> = {
   'Bandwidth': '带宽',
   'Monthly traffic': '月流量',
   'Used / remaining': '已用 / 剩余',
+  'Used:': '已用：',
+  'Remaining:': '剩余：',
   'Device / monitor': '设备 / 监控器',
   '%': '%',
   'Add traffic': '增加流量',

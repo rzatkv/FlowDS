@@ -186,7 +186,8 @@ const ENGLISH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
                   <td class="mono" dir="ltr">{{ i18n.num(s.bandwidth_mbps) }}m</td>
                   <td><bdi dir="ltr">{{ i18n.bytes(s.monthly_traffic_bytes) }}</bdi></td>
                   <td style="min-width:170px">
-                    <div><bdi dir="ltr">{{ i18n.bytes(s.used_bytes) }} / {{ remainingText(s) }}</bdi></div>
+                    <div>{{ i18n.t('مصرف‌شده:', 'Used:') }} <bdi dir="ltr">{{ i18n.bytes(s.used_bytes) }}</bdi></div>
+                    <div>{{ i18n.t('باقی‌مانده:', 'Remaining:') }} <bdi dir="ltr">{{ remainingText(s) }}</bdi></div>
                     <div class="usage-bar" role="progressbar" [attr.aria-valuenow]="pct(s)" aria-valuemin="0" aria-valuemax="100">
                       <span class="usage-fill" [class.warn]="pct(s) >= 70 && pct(s) < 90" [class.full]="pct(s) >= 90"
                             [style.width.%]="pct(s)"></span>
@@ -1067,7 +1068,8 @@ export class ServicesPage {
                   <td class="mono" dir="ltr">{{ i18n.num(s.bandwidth_mbps) }}m</td>
                   <td><bdi dir="ltr">{{ i18n.bytes(s.monthly_traffic_bytes) }}</bdi></td>
                   <td style="min-width:170px">
-                    <div><bdi dir="ltr">{{ i18n.bytes(s.used_bytes) }} / {{ remainingText(s) }}</bdi></div>
+                    <div>{{ i18n.t('مصرف‌شده:', 'Used:') }} <bdi dir="ltr">{{ i18n.bytes(s.used_bytes) }}</bdi></div>
+                    <div>{{ i18n.t('باقی‌مانده:', 'Remaining:') }} <bdi dir="ltr">{{ remainingText(s) }}</bdi></div>
                     <div class="usage-bar" role="progressbar" [attr.aria-valuenow]="pct(s)" aria-valuemin="0" aria-valuemax="100">
                       <span class="usage-fill" [class.warn]="pct(s) >= 70 && pct(s) < 90" [class.full]="pct(s) >= 90"
                             [style.width.%]="pct(s)"></span>

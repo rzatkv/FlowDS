@@ -211,6 +211,8 @@ export const RU: Record<string, string> = {
   'Bandwidth': 'Пропускная способность',
   'Monthly traffic': 'Месячный трафик',
   'Used / remaining': 'Использовано / осталось',
+  'Used:': 'Использовано:',
+  'Remaining:': 'Осталось:',
   'Device / monitor': 'Устройство / монитор',
   '%': '%',
   'Add traffic': 'Добавить трафик',

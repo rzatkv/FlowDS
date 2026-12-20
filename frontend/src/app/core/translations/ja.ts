@@ -211,6 +211,8 @@ export const JA: Record<string, string> = {
   'Bandwidth': '帯域幅',
   'Monthly traffic': '月間トラフィック',
   'Used / remaining': '使用済み / 残り',
+  'Used:': '使用済み：',
+  'Remaining:': '残り：',
   'Device / monitor': 'デバイス / モニター',
   '%': '%',
   'Add traffic': 'トラフィックを追加',

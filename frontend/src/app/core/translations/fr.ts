@@ -211,6 +211,8 @@ export const FR: Record<string, string> = {
   'Bandwidth': 'Bande passante',
   'Monthly traffic': 'Trafic mensuel',
   'Used / remaining': 'Utilisé / restant',
+  'Used:': 'Utilisé :',
+  'Remaining:': 'Restant :',
   'Device / monitor': 'Appareil / moniteur',
   '%': '%',
   'Add traffic': 'Ajouter du trafic',
