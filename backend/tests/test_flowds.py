@@ -706,6 +706,48 @@ class FlowDSTests(TestCase):
         r = self.client.get("/api/v1/api-docs/postman/")
         self.assertIn("/api/v1/services/{service_code}/usage/", r.content.decode())
 
+    def test_public_add_traffic_gb_and_bytes_both_sent(self):
+        gib = 1024 ** 3
+        service = self.make_service()
+        raw = self._api_key(["services.add_traffic"])
+        auth = {"HTTP_AUTHORIZATION": f"Bearer {raw}"}
+        for payload in ({"gb": 1.5, "bytes": 1.5}, {"gb": 1, "bytes": "abc"}):
+            r = APIClient().post(
+                f"/api/v1/services/{service.service_code}/add-traffic/",
+                payload, format="json", **auth)
+            self.assertEqual(r.status_code, 201, r.data)
+        service.refresh_from_db()
+        self.assertEqual(service.extra_traffic_bytes, int(2.5 * gib))
+
+    def test_charts_kind_monitor_groups_per_monitor(self):
+        gib = 1024 ** 3
+        self.make_service(used_bytes=3 * gib)
+        monitor2 = Monitor.objects.create(device_name="Nexus9000v",
+                                          nfsen_ip="10.0.0.3")
+        self.make_service(service_code="S2", server_name="srv-2",
+                          monitor=monitor2, used_bytes=5 * gib)
+        raw = self._api_key(["charts.read"])
+        auth = {"HTTP_AUTHORIZATION": f"Bearer {raw}"}
+        r = APIClient().get("/api/v1/charts/", {"kind": "monitor",
+                                                "range": "30d"}, **auth)
+        self.assertEqual(r.status_code, 200, r.data)
+        by_name = {s["name"]: s for s in r.data["series"]}
+        self.assertEqual(set(by_name), {"Cisco7606", "Nexus9000v"})
+        self.assertIn(3 * gib, by_name["Cisco7606"]["data"])
+        self.assertIn(5 * gib, by_name["Nexus9000v"]["data"])
+        # AND filter: customer + kind=monitor keeps both monitors of C1;
+        # service filter narrows to that service's monitor only.
+        r = APIClient().get("/api/v1/charts/",
+                            {"kind": "monitor", "customer": "C1",
+                             "range": "30d"}, **auth)
+        self.assertEqual({s["name"] for s in r.data["series"]},
+                         {"Cisco7606", "Nexus9000v"})
+        r = APIClient().get("/api/v1/charts/",
+                            {"kind": "monitor", "service": "S2",
+                             "range": "30d"}, **auth)
+        self.assertEqual([s["name"] for s in r.data["series"]],
+                         ["Nexus9000v"])
+
     def test_public_add_traffic_purchase(self):
         service = self.make_service()
         raw = self._api_key(["services.add_traffic"])
@@ -1913,6 +1955,15 @@ class TrafficAmountParsingTests(TestCase):
         self.assertEqual(parse_traffic_amount({"bytes": 100}), (100, None))
         self.assertEqual(parse_traffic_amount({"gb": 1.5}),
                          (int(1.5 * GIB), None))
+
+    def test_gb_wins_and_bytes_never_validated(self):
+        from core.units import GIB, parse_traffic_amount
+        # Both sent: gb wins, bytes ignored entirely and never validated,
+        # even when bytes is decimal or otherwise invalid.
+        self.assertEqual(parse_traffic_amount({"gb": 1.5, "bytes": 1.5}),
+                         (int(1.5 * GIB), None))
+        self.assertEqual(parse_traffic_amount({"gb": 2, "bytes": "abc"}),
+                         (2 * GIB, None))
 
     def test_decimal_monthly_traffic_bytes_rejected(self):
         from core.serializers import ServiceSerializer

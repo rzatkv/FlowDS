@@ -164,11 +164,13 @@ def chart_data(kind="total", range_key="30d", monitor=None, customer=None, servi
         # No samples in range (e.g. collected before samples existed):
         # plot current used_bytes on today so the graph is never empty
         # while real consumption exists.
-        used = sum(s.used_bytes for s in services)
-        if used:
-            fallback = [0] * len(days)
-            fallback[-1] = used
-            deltas = {service_ids[0]: fallback} if service_ids else {}
+        if any(s.used_bytes for s in services):
+            # Per service, so kind=monitor groups each monitor's own usage.
+            deltas = {}
+            for s in services:
+                fallback = [0] * len(days)
+                fallback[-1] = s.used_bytes
+                deltas[s.id] = fallback
 
     def total_deltas(ids):
         return [sum(deltas.get(sid, [0] * len(days))[i] for sid in ids)

@@ -88,10 +88,19 @@ remaining are always reported separately (`used_bytes`/`used_display` and
   spaces removed) before the exact comparison.
 - Public add-traffic: `gb` may be decimal; `bytes` must be a positive
   integer and decimal `bytes` are rejected (`traffic_amount_invalid`).
-  If both gb and bytes are sent together, no error is returned for sending both: gb wins and bytes is ignored entirely.
+  If both gb and bytes are sent together, no error is returned for sending both: gb wins and bytes is ignored entirely and is never validated, even if bytes is decimal or otherwise invalid.
 - Public charts and purchases: the `service` (service code) and `customer`
   (customer code) filters combine with AND and neither takes priority;
   an unknown service or customer code returns an empty result.
+  With kind=monitor there is one cumulative series per monitor, named by
+  its device_name, and it combines with AND with the service and customer
+  filters; kind=total is a single cumulative series and kind=daily is
+  per-day.
+- FlowDS is autods-api: the same system and the same API. The base
+  address is the panel domain plus /api/v1/ (for example
+  https://autods.mirrorservice.ir/api/v1/), and clients such as the WHMCS
+  module must keep the API base address as a settings field, never
+  hard-coded.
 - Public web-service actions (by service code, Bearer token):
   `POST /api/v1/services/{service_code}/renew/` (`services.write`),
   `.../end/`, `.../limit/', `.../block/`, `.../unlimit/`,
