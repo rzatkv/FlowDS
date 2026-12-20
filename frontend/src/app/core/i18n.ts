@@ -1,4 +1,5 @@
 import { Injectable, signal } from '@angular/core';
+import { isDemo } from './demo';
 import { PANEL_TIME_ZONE, panelWallTimeToUtcMs } from './jalali';
 import { ZH } from './translations/zh';
 import { JA } from './translations/ja';
@@ -129,6 +130,7 @@ export class I18n {
 
   /** Load backend translation overrides (GET /api/v1/i18n/{lang}/). */
   async loadOverrides(lang: Lang): Promise<void> {
+    if (isDemo) return; // static demo: no backend overrides to fetch
     try {
       const token = sessionStorage.getItem('flowds-access') || localStorage.getItem('flowds-access');
       const res = await fetch(`/api/v1/i18n/${lang}/`, {

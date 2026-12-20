@@ -5,6 +5,7 @@ import { Api, ApiError, Toasts } from '../core/api';
 import { Auth, StaffUser } from '../core/auth';
 import { I18n, Lang, SUPPORTED_LANGS } from '../core/i18n';
 import { Theme, ThemeMode } from '../core/theme';
+import { isDemo } from '../core/demo';
 import { Icon } from '../shared/icon';
 import { Modal } from '../shared/ui';
 
@@ -122,6 +123,12 @@ declare global {
             <button class="btn btn-primary wide" type="submit" [disabled]="busy()">
               <app-icon name="lock" [size]="19" />{{ i18n.t('ورود', 'Sign in') }}
             </button>
+            @if (demoMode) {
+              <p class="muted" style="text-align:center;margin:12px 0 0">
+                {{ i18n.t('نسخه نمایشی — نام کاربری و رمز عبور از پیش وارد شده‌اند؛ فقط «ورود» را بزنید.',
+                          'Demo — username and password are prefilled; just press Sign in.') }}
+              </p>
+            }
           </form>
         } @else {
           <form (ngSubmit)="phoneStep() === 1 ? requestPhoneCode() : verifyPhoneCode()">
@@ -297,6 +304,7 @@ export class LoginPage implements OnInit {
 
   langs = SUPPORTED_LANGS;
   tab = signal<'password' | 'phone'>('password');
+  demoMode = isDemo;
   busy = signal(false);
   showPass = signal(false);
   needs2fa = signal(false);
@@ -322,6 +330,7 @@ export class LoginPage implements OnInit {
   }
 
   ngOnInit(): void {
+    if (isDemo) { this.username = 'demo'; this.password = 'demo1234'; }
     if (this.auth.loggedIn) { void this.router.navigate(['/dashboard']); return; }
     this.api.get<PublicSettings>('settings/', {}, false).subscribe({
       next: (raw) => {

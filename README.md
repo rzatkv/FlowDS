@@ -3,6 +3,11 @@
 سامانه مدیریت ترافیک متصل به **NfSen Traffic API** — مدیریت دستگاه‌های سیسکو و شل‌ها، پایش مصرف ترافیک سرویس‌ها، مشتریان، اعلان‌های ترافیک و وب‌سرویس عمومی.
 Traffic management system connected to the **NfSen Traffic API** — Cisco device & shell management, service traffic monitoring, customers, traffic alerts and a public web-service API.
 
+## دمو | Demo
+
+**https://rzatkv.github.io/FlowDS/** — نسخه نمایشی با داده نمونه؛ نام کاربری و رمز عبور از پیش وارد شده‌اند، فقط «ورود» را بزنید.
+Live demo with seeded sample data; username and password are prefilled — just press Sign in.
+
 ## نصب سریع | Quick install
 
 روی یک سرور تازه Debian/Ubuntu یا خانواده RHEL (AlmaLinux/Rocky/CentOS)، با root:
@@ -52,8 +57,8 @@ sudo bash /opt/flowds/app/installation/install.sh --repair
 | بک‌اند | Python + Django (آخرین نسخه)، Gunicorn روی `127.0.0.1:8001` |
 | دیتابیس | MySQL 9 یا بالاتر |
 | کش و صف | Redis (کش + Celery broker) |
-| کارهای پس‌زمینه | Celery worker + beat (جمع‌آوری ترافیک، ریست ماهانه شمسی، اعلان‌ها) |
-| فرانت‌اند | Angular (آخرین نسخه) + Tailwind + ECharts، PWA |
+| کارهای پس‌زمینه | Celery worker + beat با صف و اولویت جدا (scheduler بالاترین اولویت، collect پایین‌تر) |
+| فرانت‌اند | Angular (آخرین نسخه) + Tailwind + ngx-echarts/Apache ECharts + Angular Material + GridStack + CodeMirror + Lucide + Three.js + xterm.js، PWA |
 | وب‌سرور | Nginx (فرانت استاتیک + پروکسی `/api/`)؛ اطلاعات سرور/سیستم‌عامل مخفی |
 
 مسیرها روی سرور: کد `/opt/flowds/app`، خروجی فرانت `/opt/flowds/www`، تنظیمات و رازها `/etc/flowds/flowds.env`، فایل‌های آپلودی `/var/lib/flowds/media`، لاگ‌ها با `journalctl -u flowds-web`.

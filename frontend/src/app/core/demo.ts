@@ -1,0 +1,422 @@
+import { HttpInterceptorFn, HttpResponse } from '@angular/common/http';
+import { of } from 'rxjs';
+
+/**
+ * Demo mode (GitHub Pages): when the panel is served from
+ * rzatkv.github.io (or under the /FlowDS/ base path), every /api/v1/
+ * request is answered in the browser from seeded mock data shaped
+ * exactly like the real Django API responses. The live panel never
+ * matches this check, so production behaviour is untouched.
+ */
+export const isDemo: boolean =
+  typeof location !== 'undefined' &&
+  (location.hostname.endsWith('.github.io') || location.pathname.startsWith('/FlowDS/'));
+
+const GiB = 1024 ** 3;
+const now = (): string => new Date().toISOString();
+const daysAgo = (d: number, h = 0): string =>
+  new Date(Date.now() - d * 86400000 - h * 3600000).toISOString();
+
+type Row = Record<string, unknown> & { id: number };
+
+const user: Row = {
+  id: 1, username: 'demo', email: 'demo@flowds.example', phone: '09120000000',
+  first_name: 'مدیر', last_name: 'دمو', full_name: 'مدیر دمو',
+  two_factor_enabled: false, language: 'fa', is_active: true,
+  roles: [1], role_names: ['مدیر کل'],
+};
+
+const settings: Record<string, unknown> = {
+  captcha_google_enabled: false, captcha_custom_enabled: false,
+  google_site_key: '', has_google_secret: false, google_client_id: '',
+  google_login_enabled: false, telegram_bot_username: '',
+  telegram_login_enabled: false, has_telegram_bot_token: false,
+  sms_provider: 'ippanel', sms_username: '', has_sms_password: false,
+  has_sms_api_key: false, sms_sender: '3000505',
+  sms_template: 'مشتری گرامی، ترافیک سرویس شما به %percent% درصد رسید.',
+  language: 'fa', panel_name_fa: 'FlowDS', panel_name_en: 'FlowDS',
+  session_hours: 168, terminal_enabled: true, terminal_device_ids: [1, 2],
+};
+
+const customers: Row[] = [
+  { id: 1, customer_code: 'C-1001', full_name: 'Alireza Nowruzi', company_name: null, email: 'alireza@example.com', phone: '09121111111' },
+  { id: 2, customer_code: 'C-1002', full_name: 'Sara Mohammadi', company_name: 'شرکت داده‌پرداز پارس', email: 'sara@example.com', phone: '09122222222' },
+  { id: 3, customer_code: 'C-1003', full_name: 'Reza Karimi', company_name: null, email: 'reza@example.com', phone: '09123333333' },
+  { id: 4, customer_code: 'C-1004', full_name: 'Maryam Ahmadi', company_name: 'هاستینگ ابری آریا', email: 'maryam@example.com', phone: '09124444444' },
+  { id: 5, customer_code: 'C-1005', full_name: 'Hossein Rahimi', company_name: null, email: 'hossein@example.com', phone: '09125555555' },
+  { id: 6, customer_code: 'C-1006', full_name: 'Fatemeh Zahra Hosseini', company_name: 'شبکه‌گستر تهران', email: 'fatemeh@example.com', phone: '09126666666' },
+];
+
+const devices: Row[] = [
+  { id: 1, name: 'Nexus-9000v-Core', ip: '172.16.1.1', ssh_port: 22, username: 'admin', has_password: true, model: 'Nexus9000v', hostname: 'NX-CORE-01', os_version: 'NX-OS 10.4(2)', terminal_enabled: true, created_at: daysAgo(60), updated_at: daysAgo(1) },
+  { id: 2, name: 'Cisco-7606-Edge', ip: '172.16.1.233', ssh_port: 22, username: 'admin', has_password: true, model: 'Cisco 7606', hostname: 'IDC-7606', os_version: 'IOS 15.5(3)S', terminal_enabled: true, created_at: daysAgo(90), updated_at: daysAgo(2) },
+  { id: 3, name: 'Nexus-9300-Agg', ip: '172.16.1.2', ssh_port: 22, username: 'netops', has_password: true, model: 'Nexus9300', hostname: 'NX-AGG-01', os_version: 'NX-OS 10.3(4)', terminal_enabled: false, created_at: daysAgo(30), updated_at: daysAgo(3) },
+];
+
+const monitors: Row[] = [
+  { id: 1, device_name: 'NetFlow-Collector-01', nfsen_ip: '172.16.1.234', nfsen_domain: 'https://netflow.example.ir/nfsen-api', has_api_key: true, collect_interval_minutes: 3, last_test_ok: true, last_test_at: daysAgo(0, 1), last_collected_at: daysAgo(0, 0) },
+  { id: 2, device_name: 'NetFlow-Collector-02', nfsen_ip: '172.16.1.235', nfsen_domain: 'https://netflow2.example.ir/nfsen-api', has_api_key: true, collect_interval_minutes: 5, last_test_ok: true, last_test_at: daysAgo(0, 2), last_collected_at: daysAgo(0, 0) },
+];
+
+function service(id: number, code: string, server: string, customer: number, totalGiB: number, usedGiB: number, status: string, bw: number, iface: string): Row {
+  const c = customers.find((x) => x.id === customer);
+  return {
+    id, service_code: code, server_name: server,
+    ip_addresses: `89.33.129.${192 + id}/29`, interface_type: 'Port-channel',
+    interface_name: iface, bandwidth_mbps: bw,
+    monthly_traffic_bytes: Math.round(totalGiB * GiB), monthly_traffic_gb: totalGiB,
+    used_gb: usedGiB, remaining_gb: Math.max(0, totalGiB - usedGiB),
+    traffic_calc: 'total', device: 2, device_name: 'Cisco-7606-Edge',
+    monitor: 1, monitor_name: 'NetFlow-Collector-01',
+    customer, customer_name: c?.['full_name'] ?? null, customer_code: c?.['customer_code'] ?? null,
+    reset_monthly: true, status,
+    used_bytes: Math.round(usedGiB * GiB),
+    remaining_bytes: Math.max(0, Math.round((totalGiB - usedGiB) * GiB)),
+    percent_used: totalGiB ? Math.round((usedGiB / totalGiB) * 1000) / 10 : 0,
+    initial_execution: null, created_at: daysAgo(20 - id), updated_at: daysAgo(0, id),
+  };
+}
+
+const services: Row[] = [
+  service(1, 'S-2001', 'srv-nowruzi-01', 1, 100, 90, 'active', 60, '2.2026'),
+  service(2, 'S-2002', 'srv-mohammadi-01', 2, 500, 375, 'active', 200, '2.2008'),
+  service(3, 'S-2003', 'srv-karimi-01', 3, 200, 60, 'active', 100, '2.2014'),
+  service(4, 'S-2004', 'srv-ahmadi-01', 4, 1000, 842.5, 'active', 500, '2.2054'),
+  service(5, 'S-2005', 'srv-rahimi-01', 5, 50, 50, 'limited', 40, '2.1350'),
+  service(6, 'S-2006', 'srv-hosseini-01', 6, 300, 123.4, 'active', 150, '2.2007'),
+  service(7, 'S-2007', 'srv-nowruzi-02', 1, 80, 17.74, 'active', 60, '2.1351'),
+  service(8, 'S-2008', 'srv-mohammadi-02', 2, 250, 231.9, 'active', 200, '2.101'),
+];
+
+const purchases: Row[] = services.slice(0, 6).map((s, i) => ({
+  id: i + 1, service: s.id, service_code: s['service_code'], server_name: s['server_name'],
+  customer: s['customer_name'], bytes: (i + 1) * 10 * GiB,
+  added_by: 'demo', source: i % 2 ? 'api' : 'panel',
+  created_at: daysAgo(i + 1, 3), applied_at: daysAgo(i + 1, 3),
+}));
+
+const alerts: Row[] = [
+  { id: 1, percent: 80, action: 'none', device_operation: false, email_template: 1, send_email: true, send_sms: true, enabled: true },
+  { id: 2, percent: 90, action: 'none', device_operation: false, email_template: 1, send_email: true, send_sms: true, enabled: true },
+  { id: 3, percent: 100, action: 'limit', device_operation: true, email_template: 2, send_email: true, send_sms: false, enabled: true },
+];
+
+const emailTemplates: Row[] = [
+  { id: 1, name: 'هشدار نزدیک شدن به سقف ترافیک', subject: 'هشدار مصرف ترافیک سرویس', body_html: '<p>مشتری گرامی، مصرف ترافیک سرویس شما به سقف نزدیک شده است.</p>' },
+  { id: 2, name: 'اعلان محدود شدن سرویس', subject: 'سرویس شما محدود شد', body_html: '<p>مشتری گرامی، ترافیک سرویس شما تمام شد و سرویس محدود گردید.</p>' },
+];
+
+const staffRoles: Row[] = [
+  { id: 1, name: 'مدیر کل', permissions: ['dashboard.view', 'devices.view', 'devices.edit', 'services.view', 'services.edit', 'settings.view', 'settings.edit'] },
+  { id: 2, name: 'پشتیبانی', permissions: ['dashboard.view', 'services.view', 'customers.view'] },
+  { id: 3, name: 'مالی', permissions: ['dashboard.view', 'purchases.view'] },
+];
+
+const staff: Row[] = [
+  { ...user },
+  { id: 2, username: 'support', email: 'support@flowds.example', phone: '09127777777', first_name: 'کارشناس', last_name: 'پشتیبانی', full_name: 'کارشناس پشتیبانی', is_active: true, roles: [2], role_names: ['پشتیبانی'] },
+  { id: 3, username: 'finance', email: 'finance@flowds.example', phone: '09128888888', first_name: 'کارشناس', last_name: 'مالی', full_name: 'کارشناس مالی', is_active: true, roles: [3], role_names: ['مالی'] },
+];
+
+const apiRoles: Row[] = [
+  { id: 1, name: 'فروشگاه', permissions: ['customers.read', 'customers.write', 'services.read', 'services.write', 'services.add_traffic'] },
+  { id: 2, name: 'فقط مشاهده', permissions: ['customers.read', 'services.read', 'traffic.read', 'charts.read'] },
+];
+
+const apiKeys: Row[] = [
+  { id: 1, name: 'کلید فروشگاه', key: 'flowds_demo_key_shop_0001', status: 'forever', expires_at: null, role: 1, role_name: 'فروشگاه', last_used_at: daysAgo(0, 2) },
+  { id: 2, name: 'کلید مانیتورینگ', key: 'flowds_demo_key_mon_0002', status: 'expires', expires_at: daysAgo(-90), role: 2, role_name: 'فقط مشاهده', last_used_at: daysAgo(1) },
+];
+
+const events: Row[] = [
+  { id: 1, title_fa: 'شب یلدا', title_en: 'Yalda Night', date: '2026-12-21', description: null, is_holiday: false, repeat_yearly: true, is_official: true },
+  { id: 2, title_fa: 'جلسه بررسی ظرفیت شبکه', title_en: 'Network capacity review', date: '2026-12-23', description: 'بررسی مصرف ماه جاری', is_holiday: false, repeat_yearly: false, is_official: false },
+  { id: 3, title_fa: 'نگهداری برنامه‌ریزی‌شده دیتاسنتر', title_en: 'Planned datacenter maintenance', date: '2026-12-27', description: null, is_holiday: false, repeat_yearly: false, is_official: false },
+];
+
+const shells: Row[] = [
+  { id: 1, name: 'initial-create', body: 'interface Port-channel%interface_name%\n description cust:%customername% [%shape%m]\n encapsulation dot1Q %vlanid%\n ip address %ipaddress%\n no shutdown' },
+  { id: 2, name: 'limit-service', body: 'interface Port-channel%interface_name%\n service-policy output %shape%m' },
+  { id: 3, name: 'block-service', body: 'interface Port-channel%interface_name%\n shutdown' },
+  { id: 4, name: 'unblock-service', body: 'interface Port-channel%interface_name%\n no shutdown' },
+];
+
+const executions: Row[] = [
+  { id: 1, operation: 'initial', shell_name: 'initial-create', started_at: daysAgo(0, 5), finished_at: daysAgo(0, 5), status: 'success', log: 'interface Port-channel2.2026\nCopy complete.' },
+  { id: 2, operation: 'limit', shell_name: 'limit-service', started_at: daysAgo(1, 2), finished_at: daysAgo(1, 2), status: 'success', log: 'service-policy output 60m\nCopy complete.' },
+  { id: 3, operation: 'unlimit', shell_name: 'unblock-service', started_at: daysAgo(2, 4), finished_at: daysAgo(2, 4), status: 'success', log: 'no shutdown\nCopy complete.' },
+];
+
+function logRows(kind: string): Row[] {
+  const base: Record<string, [string, string][]> = {
+    system: [['info', 'جمع‌آوری ترافیک پایشگر NetFlow-Collector-01 انجام شد.'], ['info', 'ارزیابی سقف ترافیک سرویس‌ها انجام شد.'], ['warning', 'مصرف سرویس srv-nowruzi-01 به 90 درصد رسید.']],
+    terminal: [['info', 'دستور show version روی Nexus-9000v-Core اجرا شد.'], ['info', 'دستور show port-channel summary روی Cisco-7606-Edge اجرا شد.']],
+    api: [['info', 'GET /api/v1/services/'], ['info', 'POST /api/v1/services/S-2001/add-traffic/'], ['info', 'GET /api/v1/charts/']],
+    admin: [['info', 'ورود مدیر دمو به پنل'], ['info', 'تنظیمات سیستم به‌روزرسانی شد.'], ['info', 'جمع‌آوری اجباری پایشگر انجام شد.']],
+  };
+  return (base[kind] ?? base['system']).map(([level, message], i) => ({
+    id: i + 1, created_at: daysAgo(0, i + 1), level, username: 'demo', actor: 'demo',
+    device_name: 'Cisco-7606-Edge', action: kind, message,
+    command: kind === 'terminal' ? 'show version' : '', method: kind === 'api' ? 'GET' : '',
+    path: kind === 'api' ? '/api/v1/services/' : '', status_code: 200, ip: '127.0.0.1',
+  }));
+}
+
+const collections: Record<string, Row[]> = {
+  customers, devices, monitors, services,
+  'traffic-purchases': purchases, 'traffic-alerts': alerts,
+  'email-templates': emailTemplates, staff, 'staff-roles': staffRoles,
+  'api-keys': apiKeys, 'api-roles': apiRoles, 'calendar/events': events,
+};
+
+let layout: unknown[] = [];
+
+function chart(kind: string): { labels: string[]; series: { name: string; data: number[] }[] } {
+  const labels = Array.from({ length: 14 }, (_, i) => `1405/09/${String(16 + i).padStart(2, '0')}`);
+  const daily = [62, 71, 58, 84, 92, 77, 69, 88, 95, 81, 73, 90, 86, 79];
+  if (kind === 'daily') {
+    return { labels, series: [{ name: 'مصرف روزانه', data: daily.map((v) => Math.round(v * GiB / 10)) }] };
+  }
+  let acc = 1200;
+  return { labels, series: [{ name: 'کل ترافیک مصرفی', data: daily.map((v) => Math.round((acc += v) * GiB / 10)) }] };
+}
+
+function paged(rows: Row[], params: URLSearchParams): Record<string, unknown> {
+  let list = [...rows];
+  const search = (params.get('search') ?? '').trim().toLowerCase();
+  if (search) {
+    list = list.filter((r) => JSON.stringify(r).toLowerCase().includes(search));
+  }
+  for (const [k, v] of params.entries()) {
+    if (['page', 'page_size', 'ordering', 'search'].includes(k) || v === '') continue;
+    if (list.length && k in list[0]) {
+      list = list.filter((r) => String(r[k]) === v);
+    }
+  }
+  const ordering = params.get('ordering');
+  if (ordering) {
+    const desc = ordering.startsWith('-');
+    const key = desc ? ordering.slice(1) : ordering;
+    list.sort((a, b) => {
+      const x = a[key]; const y = b[key];
+      const cmp = typeof x === 'number' && typeof y === 'number'
+        ? x - y : String(x ?? '').localeCompare(String(y ?? ''));
+      return desc ? -cmp : cmp;
+    });
+  }
+  const page = Math.max(1, Number(params.get('page') ?? 1) || 1);
+  const size = Math.max(1, Number(params.get('page_size') ?? 20) || 20);
+  const start = (page - 1) * size;
+  return {
+    count: list.length,
+    next: start + size < list.length ? `?page=${page + 1}` : null,
+    previous: page > 1 ? `?page=${page - 1}` : null,
+    results: list.slice(start, start + size),
+  };
+}
+
+function enrich(name: string, row: Row): Row {
+  if (name === 'services') {
+    const total = Number(row['monthly_traffic_bytes'] ?? 100 * GiB);
+    const used = Number(row['used_bytes'] ?? 0);
+    const c = customers.find((x) => x.id === Number(row['customer']));
+    const d = devices.find((x) => x.id === Number(row['device']));
+    const m = monitors.find((x) => x.id === Number(row['monitor']));
+    return {
+      ...row, monthly_traffic_bytes: total, used_bytes: used,
+      remaining_bytes: Math.max(0, total - used),
+      percent_used: total ? Math.round((used / total) * 1000) / 10 : 0,
+      status: row['status'] ?? 'active',
+      customer_name: c?.['full_name'] ?? row['customer_name'] ?? null,
+      customer_code: c?.['customer_code'] ?? row['customer_code'] ?? null,
+      device_name: d?.['name'] ?? row['device_name'] ?? null,
+      monitor_name: m?.['device_name'] ?? row['monitor_name'] ?? null,
+      initial_execution: row['initial_execution'] ?? { ok: true, status: 'success', error: null, output: 'Copy complete.' },
+    };
+  }
+  if (name === 'devices') {
+    return { has_password: true, model: 'Nexus9000v', hostname: 'NX-DEMO', os_version: 'NX-OS 10.4(2)', terminal_enabled: true, created_at: now(), updated_at: now(), ...row };
+  }
+  if (name === 'monitors') {
+    return { has_api_key: true, last_test_ok: true, last_test_at: now(), last_collected_at: now(), ...row };
+  }
+  if (name === 'customers' && !row['customer_code']) {
+    return { ...row, customer_code: `C-${1000 + row.id}` };
+  }
+  if (name === 'api-keys') {
+    const role = apiRoles.find((r) => r.id === Number(row['role']));
+    return { key: `flowds_demo_key_${row.id}`, status: row['status'] ?? 'forever', expires_at: row['expires_at'] ?? null, role_name: role?.['name'] ?? '', last_used_at: null, ...row };
+  }
+  if (name === 'staff') {
+    const roleIds = Array.isArray(row['roles']) ? (row['roles'] as number[]) : [];
+    return { ...row, full_name: row['full_name'] ?? `${row['first_name'] ?? ''} ${row['last_name'] ?? ''}`.trim(), is_active: row['is_active'] ?? true, role_names: roleIds.map((id) => String(staffRoles.find((r) => r.id === id)?.['name'] ?? '')) };
+  }
+  return row;
+}
+
+function dashboard(): Record<string, unknown> {
+  const totalUsed = services.reduce((a, s) => a + Number(s['used_bytes'] ?? 0), 0);
+  return {
+    cards: {
+      active_services: services.filter((s) => s['status'] === 'active').length,
+      customers: customers.length, devices: devices.length, monitors: monitors.length,
+      total_traffic: totalUsed,
+    },
+    widgets: [
+      { id: 'services', value: services.length, items: services.slice(0, 5).map((s) => ({ label: String(s['server_name']), value: `${s['percent_used']}%` })) },
+      { id: 'customers', value: customers.length, items: customers.slice(0, 5).map((c) => ({ label: String(c['full_name']), value: String(c['customer_code']) })) },
+      { id: 'devices', value: devices.length, items: devices.map((d) => ({ label: String(d['name']), value: String(d['hostname']) })) },
+      { id: 'monitors', value: monitors.length, items: monitors.map((m) => ({ label: String(m['device_name']), value: 'موفق' })) },
+      { id: 'purchases', items: purchases.slice(0, 5).map((p) => ({ label: String(p['server_name']), value: `${Number(p['bytes']) / GiB} GiB` })) },
+      { id: 'alerts', items: alerts.map((a) => ({ label: `هشدار ${a['percent']} درصد`, value: a['enabled'] ? 'فعال' : 'غیرفعال' })) },
+    ],
+    charts: { total: chart('total'), daily: chart('daily') },
+  };
+}
+
+function handle(method: string, path: string, params: URLSearchParams, body: Record<string, unknown>): unknown {
+  const seg = path.replace(/^\/+|\/+$/g, '');
+  const login = { access: 'demo-access-token', refresh: 'demo-refresh-token', user };
+
+  if (seg === 'settings') {
+    if (method === 'PATCH') Object.assign(settings, body);
+    return settings;
+  }
+  if (seg.startsWith('i18n/')) return { overrides: {} };
+  if (seg === 'auth/captcha') return { captcha_id: 'demo', image_svg: '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40"><text x="10" y="26" font-size="20">12345</text></svg>' };
+  if (seg.startsWith('auth/login') || seg === 'auth/refresh') {
+    if (seg.endsWith('phone/request')) return { detail: 'ok' };
+    return login;
+  }
+  if (seg === 'auth/password/forgot' || seg === 'auth/password/reset') return { detail: 'ok' };
+  if (seg === 'auth/me') {
+    if (method === 'PATCH') Object.assign(user, body);
+    return user;
+  }
+  if (seg === 'auth/me/password') return { detail: 'ok' };
+  if (seg === 'auth/me/2fa/setup') return { secret: 'DEMOSECRET234567', otpauth_url: 'otpauth://totp/FlowDS:demo?secret=DEMOSECRET234567&issuer=FlowDS' };
+  if (seg.startsWith('auth/me/2fa/')) { user['two_factor_enabled'] = seg.endsWith('enable'); return { detail: 'ok' }; }
+  if (seg === 'dashboard') return dashboard();
+  if (seg === 'dashboard/layout') {
+    if (method === 'PUT') layout = Array.isArray(body['widgets']) ? body['widgets'] as unknown[] : [];
+    return { widgets: layout };
+  }
+  if (seg === 'stats/cards') {
+    const sorted = [...services].sort((a, b) => Number(b['used_bytes']) - Number(a['used_bytes']));
+    const card = (s?: Row) => (s ? { name: String(s['server_name']), bytes: Number(s['used_bytes']) } : null);
+    return {
+      top_consumer: card(sorted[0]), lowest_consumer: card(sorted[sorted.length - 1]),
+      top_daily: card(sorted[1]), lowest_daily: card(sorted[sorted.length - 2]),
+      top_buyer: { name: String(purchases[5]['server_name']), bytes: Number(purchases[5]['bytes']) },
+    };
+  }
+  if (seg === 'stats/charts' || seg === 'charts') return chart(params.get('kind') ?? 'total');
+  if (seg === 'permissions/catalog') {
+    return [
+      { group: 'dashboard', permissions: [{ code: 'dashboard.view', label: 'مشاهده داشبورد' }] },
+      { group: 'devices', permissions: [{ code: 'devices.view', label: 'مشاهده دستگاه‌ها' }, { code: 'devices.edit', label: 'ویرایش دستگاه‌ها' }] },
+      { group: 'services', permissions: [{ code: 'services.view', label: 'مشاهده سرویس‌ها' }, { code: 'services.edit', label: 'ویرایش سرویس‌ها' }] },
+      { group: 'customers', permissions: [{ code: 'customers.view', label: 'مشاهده مشتریان' }, { code: 'customers.edit', label: 'ویرایش مشتریان' }] },
+      { group: 'settings', permissions: [{ code: 'settings.view', label: 'مشاهده تنظیمات' }, { code: 'settings.edit', label: 'ویرایش تنظیمات' }] },
+    ];
+  }
+  if (seg.startsWith('logs/')) return paged(logRows(seg.split('/')[1]), params);
+  if (seg === 'api-docs') return { base_url: '/api/v1/' };
+  if (seg.startsWith('reports/') || seg === 'api-docs/postman') {
+    return new Blob([JSON.stringify({ demo: true, report: seg }, null, 2)], { type: 'application/json' });
+  }
+  if (seg === 'customers/preview-name') return { full_name: String(body['full_name'] ?? '') };
+  if (seg === 'calendar') return { events };
+  if (seg === 'calendar/convert') return { jalali: '1405/09/29', gregorian: '2026-12-20', hijri: '1448/07/10' };
+
+  const deviceMatch = /^devices\/(\d+)\/(.+)$/.exec(seg);
+  if (deviceMatch) {
+    const rest = deviceMatch[2];
+    if (rest === 'test-connection') {
+      const d = devices.find((x) => x.id === Number(deviceMatch[1]));
+      return { ok: true, output: 'Cisco Nexus Operating System (NX-OS) Software', error: null, model: d?.['model'] ?? 'Nexus9000v', hostname: d?.['hostname'] ?? 'NX-DEMO', os_version: d?.['os_version'] ?? 'NX-OS 10.4(2)' };
+    }
+    if (rest === 'operations') {
+      return { initial_shell: 1, block_shell: 3, limit_shell: 2, unblock_shell: 4, unlimit_shell: 4, ...(method === 'PUT' ? body : {}) };
+    }
+    if (rest === 'terminal') {
+      const cmd = String(body['command'] ?? '');
+      return { ok: true, output: cmd.includes('version') ? 'Cisco Nexus Operating System (NX-OS) Software\nNXOS: version 10.4(2)' : `${cmd}\n(demo output)`, error: null, blocked: false };
+    }
+    if (rest === 'shells') {
+      if (method === 'GET') return paged(shells, params);
+      const row: Row = { id: Math.max(0, ...shells.map((s) => s.id)) + 1, ...body } as Row;
+      shells.push(row); return row;
+    }
+    const shellMatch = /^shells\/(\d+)$/.exec(rest);
+    if (shellMatch) {
+      const i = shells.findIndex((s) => s.id === Number(shellMatch[1]));
+      if (method === 'DELETE') { if (i >= 0) shells.splice(i, 1); return {}; }
+      if (i >= 0) Object.assign(shells[i], body);
+      return shells[i] ?? {};
+    }
+    if (rest === 'executions') return paged(executions, params);
+    const execMatch = /^executions\/(\d+)$/.exec(rest);
+    if (execMatch) return executions.find((e) => e.id === Number(execMatch[1])) ?? executions[0];
+  }
+
+  const monitorMatch = /^monitors\/(\d+)\/(test-connection|collect)$/.exec(seg);
+  if (monitorMatch) {
+    const m = monitors.find((x) => x.id === Number(monitorMatch[1]));
+    if (m) { m['last_test_ok'] = true; m['last_test_at'] = now(); m['last_collected_at'] = now(); }
+    return monitorMatch[2] === 'collect'
+      ? { ok: true, detail: 'جمع‌آوری انجام شد.', services: services.length, updated: services.length, last_collected_at: now(), error: null }
+      : { ok: true, output: 'NfSen API reachable', error: null, detail: null };
+  }
+
+  const serviceAction = /^services\/(\d+)\/(add-traffic|limit|block|unlimit|unblock)$/.exec(seg);
+  if (serviceAction) {
+    const s = services.find((x) => x.id === Number(serviceAction[1]));
+    if (s) {
+      if (serviceAction[2] === 'add-traffic') {
+        s['monthly_traffic_bytes'] = Number(s['monthly_traffic_bytes']) + Number(body['bytes'] ?? 0);
+        if (s['status'] === 'limited') s['status'] = 'active';
+        purchases.unshift({ id: Math.max(0, ...purchases.map((p) => p.id)) + 1, service: s.id, service_code: s['service_code'], server_name: s['server_name'], customer: s['customer_name'], bytes: Number(body['bytes'] ?? 0), added_by: 'demo', source: 'panel', created_at: now(), applied_at: now() });
+      } else if (serviceAction[2] === 'limit') s['status'] = 'limited';
+      else if (serviceAction[2] === 'block') s['status'] = 'blocked';
+      else s['status'] = 'active';
+      Object.assign(s, enrich('services', s));
+      return s;
+    }
+    return {};
+  }
+
+  for (const [name, rows] of Object.entries(collections)) {
+    if (seg === name) {
+      if (method === 'GET') return paged(rows.map((r) => enrich(name, r)), params);
+      if (method === 'POST') {
+        const row = enrich(name, { id: Math.max(0, ...rows.map((r) => r.id)) + 1, ...body } as Row);
+        rows.push(row);
+        return name === 'devices'
+          ? { ...row, test: { ok: true, output: 'Cisco Nexus Operating System (NX-OS) Software', error: null, model: row['model'], hostname: row['hostname'], os_version: row['os_version'] } }
+          : row;
+      }
+    }
+    const m = new RegExp(`^${name.replace('/', '\\/')}/(\\d+)$`).exec(seg);
+    if (m) {
+      const i = rows.findIndex((r) => r.id === Number(m[1]));
+      if (method === 'GET') return i >= 0 ? enrich(name, rows[i]) : {};
+      if (method === 'DELETE') { if (i >= 0) rows.splice(i, 1); return {}; }
+      if (i >= 0) { Object.assign(rows[i], body); rows[i] = enrich(name, rows[i]); return rows[i]; }
+      return {};
+    }
+  }
+
+  return {};
+}
+
+export const demoInterceptor: HttpInterceptorFn = (req, next) => {
+  if (!isDemo || !req.url.startsWith('/api/v1/')) return next(req);
+  const url = new URL(req.url, location.origin);
+  const path = url.pathname.replace('/api/v1/', '');
+  const params = new URLSearchParams(url.search);
+  req.params.keys().forEach((k) => params.set(k, req.params.get(k) ?? ''));
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+  const result = handle(req.method, path, params, body);
+  return of(new HttpResponse({ status: 200, body: result, url: req.url }));
+};

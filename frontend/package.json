@@ -6,6 +6,7 @@
     "ng": "ng",
     "start": "ng serve",
     "build": "ng build",
+    "build:demo": "node scripts/build-demo.mjs",
     "test:logic": "node --experimental-strip-types tests/logic.test.mts",
     "prebuild": "node -e \"const fs=require('fs');for(const n of ['icon-192','icon-512','icon-maskable-512','apple-touch-icon']){const b='public/icons/'+n+'.png.b64';if(fs.existsSync(b))fs.writeFileSync('public/icons/'+n+'.png',Buffer.from(fs.readFileSync(b,'utf8'),'base64'))}\""
   },
