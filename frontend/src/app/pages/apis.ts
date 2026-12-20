@@ -16,7 +16,7 @@ interface ApiKey {
 export const API_PERMISSIONS: { code: string; fa: string; en: string }[] = [
   { code: 'customers.read', fa: 'مشاهده مشتریان', en: 'Read customers' },
   { code: 'customers.write', fa: 'ایجاد و ویرایش مشتریان', en: 'Create and edit customers' },
-  { code: 'services.read', fa: 'مشاهده سرویس‌ها', en: 'Read services' },
+  { code: 'services.read', fa: 'مشاهده سرویس‌ها و لیست دستگاه‌ها و پایشگرهای ترافیک', en: 'Read services and list devices and traffic monitors' },
   { code: 'services.write', fa: 'ایجاد و ویرایش سرویس‌ها', en: 'Create and edit services' },
   { code: 'services.add_traffic', fa: 'افزودن ترافیک به سرویس', en: 'Add traffic to a service' },
   { code: 'traffic.read', fa: 'مشاهده ترافیک', en: 'Read traffic' },
@@ -413,6 +413,22 @@ const TOKEN = 'YOUR_TOKEN';
 
 const ENDPOINTS: Endpoint[] = [
   {
+    id: 'list-devices', method: 'GET', path: 'devices/?search=&page=1&page_size=20', permission: 'services.read',
+    titleFa: 'لیست دستگاه‌ها', titleEn: 'List devices',
+    descFa: 'لیست دستگاه‌ها به‌صورت فقط‌خواندنی و صفحه‌بندی‌شده؛ شناسه عددی دستگاه برای فیلد device در افزودن سرویس از همین لیست گرفته می‌شود. هر ردیف فقط شناسه، نام، مدل، نام میزبان و نسخه سیستم‌عامل دارد و آی‌پی، اطلاعات SSH و رمز دستگاه هرگز برگردانده نمی‌شود.',
+    descEn: 'Lists devices read-only and paginated; the numeric device id for the device field of create-service comes from this list. Every row carries only the id, name, model, hostname and OS version, and the device IP, SSH details and password are never returned.',
+    request: null,
+    response: { count: 1, next: null, previous: null, results: [{ id: 1, name: 'core1', model: 'CISCO7606', hostname: 'Router1', os_version: 'IOS 15.2(4)S7' }] },
+  },
+  {
+    id: 'list-monitors', method: 'GET', path: 'monitors/?search=&page=1&page_size=20', permission: 'services.read',
+    titleFa: 'لیست پایشگرهای ترافیک', titleEn: 'List traffic monitors',
+    descFa: 'لیست پایشگرهای ترافیک به‌صورت فقط‌خواندنی و صفحه‌بندی‌شده؛ شناسه عددی پایشگر برای فیلد monitor در افزودن سرویس از همین لیست گرفته می‌شود. هر ردیف فقط شناسه، نام دستگاه پایشگر، بازه جمع‌آوری و وضعیت آخرین تست و جمع‌آوری دارد و آی‌پی و دامنه سرور NfSen و کلید آن هرگز برگردانده نمی‌شود.',
+    descEn: 'Lists traffic monitors read-only and paginated; the numeric monitor id for the monitor field of create-service comes from this list. Every row carries only the id, monitor device name, collection interval and last test and collection status, and the NfSen server IP and domain and its key are never returned.',
+    request: null,
+    response: { count: 1, next: null, previous: null, results: [{ id: 1, device_name: 'Cisco7606', collect_interval_minutes: 5, last_test_ok: true, last_collected_at: '2026-12-22T10:00:00+03:30' }] },
+  },
+  {
     id: 'create-customer', method: 'POST', path: 'customers/', permission: 'customers.write',
     titleFa: 'ایجاد مشتری', titleEn: 'Create customer',
     descFa: 'یک مشتری جدید از راه دور ایجاد می‌کند. شناسه مشتری توسط شما تعیین می‌شود و باید یکتا باشد.',
@@ -439,8 +455,8 @@ const ENDPOINTS: Endpoint[] = [
   {
     id: 'create-service', method: 'POST', path: 'services/', permission: 'services.write',
     titleFa: 'ایجاد سرویس', titleEn: 'Create service',
-    descFa: 'سرویس جدید ایجاد می‌کند و عملیات ایجاد اولیه روی دستگاه اجرا می‌شود؛ اگر آن عملیات خطا بدهد سرویس ساخته نمی‌شود. نام سرور اختصاصی حتماً انگلیسی است. حجم ترافیک دوره با monthly_traffic_gb بر حسب GiB یا monthly_traffic_bytes بر حسب بایت داده می‌شود. reset_mode یکی از jalali_monthly (ریست روز اول ماه شمسی)، billing (ریست دقیقاً سر ends_at) یا none (بدون ریست خودکار) است و در billing هر دو تاریخ starts_at و ends_at الزامی‌اند.',
-    descEn: 'Creates a new service and runs the initial operation on the device; if that operation fails the service is not created. The dedicated server name must be English. The period traffic quota is monthly_traffic_gb in GiB or monthly_traffic_bytes in bytes. reset_mode is jalali_monthly (reset on the 1st of the Jalali month), billing (reset exactly at ends_at) or none (never auto-reset), and billing requires both starts_at and ends_at.',
+    descFa: 'سرویس جدید ایجاد می‌کند و عملیات ایجاد اولیه روی دستگاه اجرا می‌شود؛ اگر آن عملیات خطا بدهد سرویس ساخته نمی‌شود. نام سرور اختصاصی حتماً انگلیسی است. حجم ترافیک دوره با monthly_traffic_gb بر حسب GiB یا monthly_traffic_bytes بر حسب بایت داده می‌شود. شناسه عددی دستگاه و پایشگر از لیست دستگاه‌ها و لیست پایشگرهای ترافیک گرفته می‌شود. reset_mode یکی از jalali_monthly (ریست روز اول ماه شمسی)، billing (ریست دقیقاً سر ends_at) یا none (بدون ریست خودکار) است و در billing هر دو تاریخ starts_at و ends_at الزامی‌اند.',
+    descEn: 'Creates a new service and runs the initial operation on the device; if that operation fails the service is not created. The dedicated server name must be English. The period traffic quota is monthly_traffic_gb in GiB or monthly_traffic_bytes in bytes. The numeric device and monitor ids come from the device list and the traffic monitor list. reset_mode is jalali_monthly (reset on the 1st of the Jalali month), billing (reset exactly at ends_at) or none (never auto-reset), and billing requires both starts_at and ends_at.',
     request: {
       service_code: 'SRV-2001', server_name: 'server-01', customer: 1,
       ip_addresses: '192.168.1.10/24', interface_type: 'Port-channel', interface_name: '2.1351',

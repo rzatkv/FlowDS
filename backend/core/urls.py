@@ -36,6 +36,12 @@ def _dispatch(staff_view, public_view, code_kwarg=None):
     return view
 
 
+_device_list = _dispatch(
+    views_main.DeviceViewSet.as_view({"get": "list", "post": "create"}),
+    views_public.PublicDevicesView.as_view())
+_monitor_list = _dispatch(
+    views_main.MonitorViewSet.as_view({"get": "list", "post": "create"}),
+    views_public.PublicMonitorsView.as_view())
 _customer_list = _dispatch(
     views_main.CustomerViewSet.as_view({"get": "list", "post": "create"}),
     views_public.PublicCustomersView.as_view())
@@ -70,6 +76,8 @@ _service_reset_traffic = _dispatch(
 
 urlpatterns = [
     # Web-service API lives under /api/v1/ too (Bearer API key).
+    path("devices/", _device_list),
+    path("monitors/", _monitor_list),
     path("customers/", _customer_list),
     path("customers/preview-name/",
          views_main.CustomerViewSet.as_view({"post": "preview_name"})),

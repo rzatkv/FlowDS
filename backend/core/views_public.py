@@ -9,11 +9,12 @@ from rest_framework.views import APIView
 from .common import (_shell_ok, log, run_initial_or_delete, run_shell_execution,
                      restore_service, control_service)
 from .messages import error_response
-from .models import ApiKey, Customer, Service, TrafficPurchase
+from .models import ApiKey, Customer, Device, Monitor, Service, TrafficPurchase
 from .periods import SnapshotUnavailable, end_service, renew_service
 from .pagination import StandardPagination
-from .serializers import (CustomerSerializer, ExecutionSerializer, ServiceSerializer,
-                          TrafficPurchaseSerializer)
+from .serializers import (CustomerSerializer, ExecutionSerializer,
+                          PublicDeviceSerializer, PublicMonitorSerializer,
+                          ServiceSerializer, TrafficPurchaseSerializer)
 from .stats import chart_data
 from .throttling import PublicApiRateThrottle
 from .tasks import jalali_month_start
@@ -64,6 +65,37 @@ class PublicView(APIView):
         paginator = StandardPagination()
         page = paginator.paginate_queryset(qs, request)
         return paginator.get_paginated_response(serializer_cls(page, many=True).data)
+
+
+class PublicDevicesView(PublicView):
+    """Read-only device list so API clients can find the numeric
+    ``device`` id create-service requires. Gated by the existing
+    ``services.read`` permission (the API catalog has no separate
+    devices/monitors read code); safe fields only, never IP/SSH
+    details or credentials."""
+    required_api_permission = "services.read"
+
+    def get(self, request):
+        qs = Device.objects.all().order_by("id")
+        if request.query_params.get("search"):
+            s = request.query_params["search"]
+            qs = (qs.filter(name__icontains=s) | qs.filter(model__icontains=s)
+                  | qs.filter(hostname__icontains=s))
+        return self.paginate(request, qs, PublicDeviceSerializer)
+
+
+class PublicMonitorsView(PublicView):
+    """Read-only monitor list so API clients can find the numeric
+    ``monitor`` id create-service requires. Gated by the existing
+    ``services.read`` permission; safe fields only, never the NfSen
+    IP/domain or its API key."""
+    required_api_permission = "services.read"
+
+    def get(self, request):
+        qs = Monitor.objects.all().order_by("id")
+        if request.query_params.get("search"):
+            qs = qs.filter(device_name__icontains=request.query_params["search"])
+        return self.paginate(request, qs, PublicMonitorSerializer)
 
 
 class PublicCustomersView(PublicView):

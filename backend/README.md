@@ -47,6 +47,12 @@ remaining are always reported separately (`used_bytes`/`used_display` and
   collect at this moment first, then zero usage, clear purchased extra
   traffic and lift any limit; dates and pending renewal untouched; NfSen
   failure returns `collect_failed` and nothing resets), `POST .../end/`.
+- Public web-service read-only lists (`services.read`, safe fields only,
+  never IP/SSH details, credentials or the NfSen key/domain):
+  `GET /api/v1/devices/` (`id,name,model,hostname,os_version`) and
+  `GET /api/v1/monitors/`
+  (`id,device_name,collect_interval_minutes,last_test_ok,last_collected_at`)
+  -- the numeric `device`/`monitor` ids for create-service come from these.
 - Public web-service actions (by service code, Bearer token):
   `POST /api/v1/services/{service_code}/renew/` (`services.write`),
   `.../end/`, `.../limit/', `.../block/`, `.../unlimit/`,

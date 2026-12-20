@@ -406,6 +406,33 @@ class MonitorSerializer(serializers.ModelSerializer):
         return instance
 
 
+class PublicDeviceSerializer(serializers.ModelSerializer):
+    """Web-service device list: id + safe descriptors only.
+
+    Never expose the device IP, SSH port, username or password; the
+    public list exists so API clients can discover the numeric device
+    id that create-service requires.
+    """
+    class Meta:
+        model = Device
+        fields = ["id", "name", "model", "hostname", "os_version"]
+        read_only_fields = fields
+
+
+class PublicMonitorSerializer(serializers.ModelSerializer):
+    """Web-service monitor list: id + safe descriptors only.
+
+    Never expose the NfSen IP/domain or its API key; the public list
+    exists so API clients can discover the numeric monitor id that
+    create-service requires.
+    """
+    class Meta:
+        model = Monitor
+        fields = ["id", "device_name", "collect_interval_minutes",
+                  "last_test_ok", "last_collected_at"]
+        read_only_fields = fields
+
+
 class CustomerSerializer(serializers.ModelSerializer):
     class Meta:
         model = Customer

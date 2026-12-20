@@ -41,6 +41,33 @@ def _fa(text):
         return str(text)
 
 
+def _fa_wrapped(text, font_name, font_size, width):
+    """Reshape Persian text line by line for reportlab.
+
+    Reshaping a whole paragraph at once makes reportlab wrap the
+    visual (RTL) string left-to-right, which reverses the line
+    order. Wrap the logical text by measured width first, then
+    reshape each line on its own and join with <br/>.
+    """
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+
+    lines = []
+    for chunk in str(text).split("\n"):
+        current = ""
+        for word in chunk.split(" "):
+            candidate = f"{current} {word}".strip()
+            # 0.96: keep each pre-wrapped line safely inside the
+            # frame so reportlab never re-wraps it (which would push
+            # the first logical word onto its own line).
+            if current and stringWidth(_fa(candidate), font_name, font_size) > width * 0.96:
+                lines.append(current)
+                current = word
+            else:
+                current = candidate
+        lines.append(current)
+    return "<br/>".join(_fa(line) for line in lines)
+
+
 def make_xlsx(title, headers, rows):
     from openpyxl import Workbook
     wb = Workbook()
@@ -143,9 +170,14 @@ def make_api_docs_pdf(payload, lang="fa"):
     def esc(text):
         return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
-    def para(text, style="body"):
-        value = _fa(text) if fa else str(text)
-        return Paragraph(esc(value).replace("\n", "<br/>"), st[style])
+    def para(text, style="body", width=None):
+        if fa:
+            style_obj = st[style]
+            value = _fa_wrapped(text, style_obj.fontName, style_obj.fontSize,
+                                width or doc.width)
+            return Paragraph("<br/>".join(esc(part) for part in value.split("<br/>")),
+                             style_obj)
+        return Paragraph(esc(text).replace("\n", "<br/>"), st[style])
 
     def code_block(text):
         lines = [Paragraph(esc(ln).replace(" ", "&nbsp;") or "&nbsp;", st["code"])
@@ -167,11 +199,17 @@ def make_api_docs_pdf(payload, lang="fa"):
             headers = list(reversed(headers))
             rows = [list(reversed(r)) for r in rows]
             widths = list(reversed(widths))
-        data = [[para(h, "cellb") for h in headers]]
+        data = [[para(h, "cellb", width=w - 12) for h, w in zip(headers, widths)]]
         for row in rows:
-            data.append([Paragraph(esc(_fa(c) if fa and not str(c).isascii() else c), st["cell"])
-                         if not str(c).isascii() or fa is False else Paragraph(esc(c), st["mono"])
-                         for c in row])
+            cells = []
+            for c, w in zip(row, widths):
+                if fa and not str(c).isascii():
+                    cells.append(para(c, "cell", width=w - 12))
+                elif fa:
+                    cells.append(Paragraph(esc(c), st["mono"]))
+                else:
+                    cells.append(Paragraph(esc(c), st["cell"]))
+            data.append(cells)
         table = Table(data, colWidths=widths, repeatRows=1, hAlign="CENTER")
         table.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1f3a5f")),

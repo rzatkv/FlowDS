@@ -581,6 +581,88 @@ class FlowDSTests(TestCase):
         r = self.client.get("/api/v1/api-docs/postman/")
         self.assertNotIn("reset-traffic", r.content.decode())
 
+    @patch("core.common.sshutil.run_commands")
+    def test_public_devices_and_monitors_list(self, mock_run):
+        # API clients discover the numeric device/monitor ids that
+        # create-service requires from these read-only lists.
+        self.device.model = "CISCO7606"
+        self.device.hostname = "Router1"
+        self.device.os_version = "IOS 15.2(4)S7"
+        self.device.save()
+        self.monitor.nfsen_domain = "netflow.example.ir"
+        self.monitor.collect_interval_minutes = 5
+        self.monitor.last_test_ok = True
+        self.monitor.save()
+        raw = self._api_key(["services.read", "services.write"])
+        c = APIClient()
+        r = c.get("/api/v1/devices/", HTTP_AUTHORIZATION=f"Bearer {raw}")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(r.data["count"], 1)
+        row = r.data["results"][0]
+        self.assertEqual(row, {"id": self.device.id, "name": "core1",
+                               "model": "CISCO7606", "hostname": "Router1",
+                               "os_version": "IOS 15.2(4)S7"})
+        for secret_field in ("ip", "ssh_port", "username", "password",
+                             "has_password", "password_enc"):
+            self.assertNotIn(secret_field, row)
+        self.assertNotIn("10.0.0.1", str(r.data))
+        r = c.get("/api/v1/monitors/", HTTP_AUTHORIZATION=f"Bearer {raw}")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(r.data["count"], 1)
+        row = r.data["results"][0]
+        self.assertEqual(row["id"], self.monitor.id)
+        self.assertEqual(row["device_name"], "Cisco7606")
+        self.assertEqual(row["collect_interval_minutes"], 5)
+        self.assertEqual(row["last_test_ok"], True)
+        for secret_field in ("nfsen_ip", "nfsen_domain", "api_key",
+                             "has_api_key", "api_key_enc"):
+            self.assertNotIn(secret_field, row)
+        self.assertNotIn("10.0.0.2", str(r.data))
+        self.assertNotIn("netflow.example.ir", str(r.data))
+        # The listed ids are directly usable in create-service.
+        mock_run.return_value = (True, "login\nexit\n", "")
+        r = c.post("/api/v1/services/", {
+            "service_code": "SDEV", "server_name": "srv-dev",
+            "ip_addresses": "192.168.1.1/24", "interface_type": "vlan",
+            "interface_name": "10", "bandwidth_mbps": 100,
+            "monthly_traffic_bytes": 1000, "traffic_calc": "both",
+            "device": self.device.id, "monitor": self.monitor.id},
+            format="json", HTTP_AUTHORIZATION=f"Bearer {raw}")
+        self.assertEqual(r.status_code, 201, r.data)
+        # Read-only: an API key cannot create devices/monitors.
+        for path in ("/api/v1/devices/", "/api/v1/monitors/"):
+            r = c.post(path, {}, format="json",
+                       HTTP_AUTHORIZATION=f"Bearer {raw}")
+            self.assertEqual(r.status_code, 405, path)
+        # No token and a key without services.read are rejected.
+        for path in ("/api/v1/devices/", "/api/v1/monitors/"):
+            r = APIClient().get(path)
+            self.assertIn(r.status_code, (401, 403), path)
+        role2 = ApiRole.objects.create(name="customers-only",
+                                       permissions=["customers.read"])
+        raw2 = "flowds_testtoken456"
+        ApiKey.objects.create(name="key2", role=role2,
+                              key_hash=hashlib.sha256(raw2.encode()).hexdigest(),
+                              key_enc=encrypt(raw2))
+        for path in ("/api/v1/devices/", "/api/v1/monitors/"):
+            r = APIClient().get(path, HTTP_AUTHORIZATION=f"Bearer {raw2}")
+            self.assertEqual(r.status_code, 403, path)
+        # Staff panel list is untouched (full fields incl. ip).
+        r = self.client.get("/api/v1/devices/")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.data["results"][0]["ip"], "10.0.0.1")
+        r = self.client.get("/api/v1/monitors/")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.data["results"][0]["nfsen_ip"], "10.0.0.2")
+        # Docs/Postman list both endpoints.
+        r = self.client.get("/api/v1/api-docs/")
+        paths = [e["path"] for e in r.data["endpoints"]]
+        self.assertIn("/api/v1/devices/", paths)
+        self.assertIn("/api/v1/monitors/", paths)
+        r = self.client.get("/api/v1/api-docs/postman/")
+        self.assertIn("/api/v1/devices/", r.content.decode())
+        self.assertIn("/api/v1/monitors/", r.content.decode())
+
     # reports / stats / docs
     def test_reports_and_stats(self):
         self.make_service(used_bytes=400)
