@@ -1,7 +1,8 @@
 """Traffic units: binary, exactly like NetFlow/NfSen (Reza, 2026-12-19).
 
-B, KiB, MiB, GiB, TiB with binary thresholds: 1024 KiB = 1 MiB,
-1024 MiB = 1 GiB, 1024 GiB = 1 TiB. NetFlow shows GiB, so the panel
+Display thresholds (Reza, 2026-12-20): at least 1 GiB shows GiB
+(1024 GiB = 1 TiB); below 1 GiB down to 1 MiB shows MiB; below
+1 MiB shows exact whole bytes. Never a fraction of GiB, never KiB. NetFlow shows GiB, so the panel
 shows GiB too: 7.74 GiB on NetFlow is 7.74 GiB here, never 8.3 GB.
 Storage, NfSen collection and every calculation stay in exact raw
 bytes with no rounding; only the displayed headline matches NetFlow's
@@ -16,7 +17,7 @@ GIB = 1024 ** 3
 TIB = 1024 ** 4
 # Compatibility aliases (values are binary now).
 KB, MB, GB, TB = KIB, MIB, GIB, TIB
-UNITS = [("TiB", TIB), ("GiB", GIB), ("MiB", MIB), ("KiB", KIB), ("B", 1)]
+UNITS = [("TiB", TIB), ("GiB", GIB), ("MiB", MIB), ("B", 1)]
 
 
 def bytes_to_gb(value):
@@ -36,16 +37,21 @@ def display(value):
     rounded; this is presentation only, identical to NetFlow.
     """
     amount = int(value or 0)
+    if abs(amount) < MIB:
+        return {"value": amount, "unit": "B"}
     for unit, size in UNITS:
         if abs(amount) >= size:
             return {"value": round(amount / size, 2), "unit": unit}
-    return {"value": 0, "unit": "B"}
+    return {"value": amount, "unit": "B"}
 
 
 def format_traffic(value, lang="fa"):
     shown = display(value)
-    number = f"{shown['value']:g}"
-    return f"{number} {shown['unit']}"
+    number = str(int(shown["value"])) if shown["unit"] == "B" else f"{shown['value']:g}"
+    unit = shown["unit"]
+    if lang == "fa":
+        unit = {"MiB": "مگابایت", "B": "بایت"}.get(unit, unit)
+    return f"{number} {unit}"
 
 
 def gb_to_bytes(gb):

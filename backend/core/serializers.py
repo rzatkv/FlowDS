@@ -452,7 +452,7 @@ class ServiceSerializer(serializers.ModelSerializer):
     percent_used = serializers.ReadOnlyField()
     total_bytes = serializers.ReadOnlyField()
     bandwidth_display = serializers.SerializerMethodField()
-    # Traffic display is binary B/KiB/MiB/GiB/TiB like NetFlow; 1024 GiB = 1 TiB.
+    # Traffic display is binary B/MiB/GiB/TiB like NetFlow; 1024 GiB = 1 TiB.
     # `monthly_traffic_gb` is also accepted as input (see to_internal_value).
     monthly_traffic_gb = serializers.SerializerMethodField()
     used_gb = serializers.SerializerMethodField()

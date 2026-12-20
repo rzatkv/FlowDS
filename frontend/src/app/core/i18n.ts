@@ -181,16 +181,25 @@ export class I18n {
     return this.lang() === 'fa' ? persianDigits(String(value)) : latinDigits(String(value));
   }
 
-  /** Binary traffic units exactly like NetFlow: B/KiB/MiB/GiB/TiB,
-   *  1024 GiB = 1 TiB. Raw bytes are never rounded in calculation;
-   *  the headline matches NetFlow's two-decimal presentation. */
+  /** Traffic display (Reza, 2026-12-20): at least 1 GiB shows GiB
+   *  (1024 GiB = 1 TiB); below 1 GiB down to 1 MiB shows MiB
+   *  (مگابایت); below 1 MiB shows exact whole bytes (بایت). Never a
+   *  fraction of GiB, never KiB. Raw bytes are never rounded in
+   *  calculation; the headline keeps two-decimal presentation. */
   bytes(value: number | null | undefined): string {
     if (value === null || value === undefined || Number.isNaN(value)) return '—';
-    const names = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
-    let idx = 0;
-    let amount = value;
-    while (Math.abs(amount) >= 1024 && idx < 4) { amount /= 1024; idx++; }
-    return this.num(`${trimNum(amount)} ${names[idx]}`);
+    const abs = Math.abs(value);
+    if (abs < 1024 ** 2) {
+      const unit = this.lang() === 'fa' ? 'بایت' : 'B';
+      return this.num(`${Math.trunc(value)} ${unit}`);
+    }
+    if (abs < 1024 ** 3) {
+      const unit = this.lang() === 'fa' ? 'مگابایت' : 'MiB';
+      return this.num(`${trimNum(value / 1024 ** 2)} ${unit}`);
+    }
+    const unit = abs >= 1024 ** 4 ? 'TiB' : 'GiB';
+    const amount = value / (unit === 'TiB' ? 1024 ** 4 : 1024 ** 3);
+    return this.num(`${trimNum(amount)} ${unit}`);
   }
 
   /** Format a GiB value (backend *_gb fields), binary units. */

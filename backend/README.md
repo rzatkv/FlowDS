@@ -7,7 +7,9 @@ Traffic is in **GiB** (1 GiB = 1024³ bytes; the `*_gb` field names are kept):
 services accept `monthly_traffic_gb` (fractional allowed) and expose
 `monthly_traffic_gb`, `used_gb`, `remaining_gb` plus
 `monthly_display`/`used_display`/`remaining_display` `{value, unit}` with
-binary NetFlow-style units `B`/`KiB`/`MiB`/`GiB`/`TiB` (1024 GiB = 1 TiB).
+binary NetFlow-style units `B`/`MiB`/`GiB`/`TiB` (1024 GiB = 1 TiB): at least
+1 GiB shows GiB/TiB, below 1 GiB down to 1 MiB shows MiB, and below 1 MiB
+shows exact whole bytes.
 Add-traffic (staff and public) accepts `{"gb": <number>}` (GiB); purchase logs
 expose `gb` + `display`. Stats cards/charts carry `gb`/`data_gb` + unit hints.
 Bytes fields remain for compatibility; NfSen collection, calculation and

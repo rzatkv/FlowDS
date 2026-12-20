@@ -936,7 +936,7 @@ class FlowDSTests(TestCase):
             self.assertTrue(r.content.startswith(b"%PDF"))
             self.assertGreater(len(r.content), 20000)  # full docs, not methods only
 
-    # traffic units: binary B/KiB/MiB/GiB/TiB like NetFlow, 1024 GiB = 1 TiB
+    # traffic units: binary B/MiB/GiB/TiB, 1024 GiB = 1 TiB
     @patch("core.common.sshutil.run_commands")
     def test_service_monthly_traffic_gb_input_and_display(self, mock_run):
         mock_run.return_value = (True, "login\nexit\n", "")
@@ -999,17 +999,17 @@ class FlowDSTests(TestCase):
         r = self.client.get("/api/v1/stats/charts/?kind=total&range=7d")
         series = r.data["series"][0]
         self.assertIn("data_gb", series)
-        self.assertIn(series["unit"], ("B", "KiB", "MiB", "GiB", "TiB"))
+        self.assertIn(series["unit"], ("B", "MiB", "GiB", "TiB"))
         self.assertIn("display_data", series)
         r = self.client.get("/api/v1/reports/services/?format=txt&lang=en")
         text = r.content.decode("utf-8")
-        self.assertIn("B/KiB/MiB/GiB/TiB", text)
+        self.assertIn("B/MiB/GiB/TiB", text)
         self.assertIn("2 GiB", text)
         self.assertIn("512 MiB", text)
         r = self.client.get("/api/v1/reports/services/?format=txt&lang=fa")
         text = r.content.decode("utf-8")
         self.assertIn("GiB", text)
-        self.assertIn("MiB", text)
+        self.assertIn("مگابایت", text)
 
     def test_traffic_exact_gib_like_netflow_no_rounding(self):
         from core.units import bytes_to_gb, display, format_traffic, gb_to_bytes
@@ -1024,6 +1024,17 @@ class FlowDSTests(TestCase):
         self.assertEqual(bytes_to_gb(1), 1 / gib)
         self.assertEqual(gb_to_bytes(7.74), raw)
         self.assertEqual(display(1024 * gib), {"value": 1.0, "unit": "TiB"})
+        # Below 1 GiB shows MiB, never a GiB fraction (Reza, 2026-12-20).
+        under = round(0.828843 * gib)
+        self.assertEqual(display(under), {"value": 848.74, "unit": "MiB"})
+        self.assertEqual(format_traffic(under), "848.74 مگابایت")
+        self.assertEqual(format_traffic(under, "en"), "848.74 MiB")
+        self.assertEqual(display(gib), {"value": 1.0, "unit": "GiB"})
+        # Below 1 MiB shows exact whole bytes, never KiB.
+        self.assertEqual(display(500 * 1024), {"value": 512000, "unit": "B"})
+        self.assertEqual(format_traffic(500 * 1024), "512000 بایت")
+        self.assertEqual(format_traffic(1024 ** 2 - 1, "en"), "1048575 B")
+        self.assertEqual(display(1024 ** 2), {"value": 1.0, "unit": "MiB"})
         service = self.make_service(monthly_traffic_bytes=3 * gib, used_bytes=gib)
         self.assertEqual(service.percent_used, 100.0 / 3)
 

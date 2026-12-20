@@ -13,6 +13,18 @@ export const isDemo: boolean =
   (location.hostname.endsWith('.github.io') || location.pathname.startsWith('/FlowDS/'));
 
 const GiB = 1024 ** 3;
+/** Same display rule as the panel: >=1 GiB GiB/TiB, <1 GiB MiB, <1 MiB bytes. */
+function demoDisplay(b: number): { value: number; unit: string } {
+  const abs = Math.abs(b);
+  if (abs < 1024 ** 2) return { value: Math.trunc(b), unit: 'B' };
+  if (abs < GiB) return { value: Math.round(b / 1024 ** 2 * 100) / 100, unit: 'MiB' };
+  const unit = abs >= 1024 ** 4 ? 'TiB' : 'GiB';
+  return { value: Math.round(b / (unit === 'TiB' ? 1024 ** 4 : GiB) * 100) / 100, unit };
+}
+function demoTraffic(b: number): string {
+  const d = demoDisplay(b);
+  return `${d.value} ${d.unit}`;
+}
 const now = (): string => new Date().toISOString();
 const daysAgo = (d: number, h = 0): string =>
   new Date(Date.now() - d * 86400000 - h * 3600000).toISOString();
@@ -86,7 +98,7 @@ const services: Row[] = [
   service(4, 'S-2004', 'srv-ahmadi-01', 4, 1000, 842.5, 'active', 500, '2.2054'),
   service(5, 'S-2005', 'srv-rahimi-01', 5, 50, 50, 'limited', 40, '2.1350'),
   service(6, 'S-2006', 'srv-hosseini-01', 6, 300, 123.4, 'active', 150, '2.2007'),
-  service(7, 'S-2007', 'srv-nowruzi-02', 1, 80, 17.74, 'active', 60, '2.1351'),
+  service(7, 'S-2007', 'srv-nowruzi-02', 1, 80, 0.828843, 'active', 60, '2.1351'),
   service(8, 'S-2008', 'srv-mohammadi-02', 2, 250, 231.9, 'active', 200, '2.101'),
   service(9, 'S-2009', 'srv-rahimi-02', 5, 100, 97.5, 'ended', 60, '2.1352'),
   service(10, 'S-2010', 'srv-hosseini-02', 6, 100, 100, 'deleted', 60, '2.1353'),
@@ -308,7 +320,7 @@ function dashboard(): Record<string, unknown> {
       { id: 'customers', value: customers.length, items: customers.slice(0, 5).map((c) => ({ label: String(c['full_name']), value: String(c['customer_code']) })) },
       { id: 'devices', value: devices.length, items: devices.map((d) => ({ label: String(d['name']), value: String(d['hostname']) })) },
       { id: 'monitors', value: monitors.length, items: monitors.map((m) => ({ label: String(m['device_name']), value: 'موفق' })) },
-      { id: 'purchases', items: purchases.slice(0, 5).map((p) => ({ label: String(p['server_name']), value: `${Number(p['bytes']) / GiB} GiB` })) },
+      { id: 'purchases', items: purchases.slice(0, 5).map((p) => ({ label: String(p['server_name']), value: demoTraffic(Number(p['bytes'])) })) },
       { id: 'alerts', items: alerts.map((a) => ({ label: `هشدار ${a['percent']} درصد`, value: a['enabled'] ? 'فعال' : 'غیرفعال' })) },
     ],
     charts: { total: chart('total'), daily: chart('daily') },
@@ -368,7 +380,7 @@ function handle(method: string, path: string, params: URLSearchParams, body: Rec
     const used = Number(s['used_bytes'] ?? 0);
     const total = monthly + extra;
     const remaining = Math.max(total - used, 0);
-    const disp = (b: number) => ({ value: b / gib, unit: 'GiB' });
+    const disp = (b: number) => demoDisplay(b);
     return { service_code: s['service_code'], status: s['status'], traffic_calc: s['traffic_calc'],
       monthly_traffic_bytes: monthly, monthly_traffic_gb: monthly / gib, monthly_display: disp(monthly),
       extra_traffic_bytes: extra, extra_traffic_gb: extra / gib, extra_display: disp(extra),

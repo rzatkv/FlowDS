@@ -108,12 +108,13 @@ export class ConfirmDelete implements OnChanges {
 export type ChartKind = 'line' | 'bar' | 'area';
 
 export function formatTrafficBytes(value: number): string {
-  const names = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+  // Same rule as I18n.bytes: >=1 GiB GiB/TiB, <1 GiB MiB, <1 MiB exact bytes.
   const num = (v: number) => latinDigits(String(Math.round(v * 100) / 100));
-  let idx = 0;
-  let amount = value;
-  while (Math.abs(amount) >= 1024 && idx < 4) { amount /= 1024; idx++; }
-  return `${num(amount)} ${names[idx]}`;
+  const abs = Math.abs(value);
+  if (abs < 1024 ** 2) return `${latinDigits(String(Math.trunc(value)))} B`;
+  if (abs < 1024 ** 3) return `${num(value / 1024 ** 2)} MiB`;
+  const unit = abs >= 1024 ** 4 ? 'TiB' : 'GiB';
+  return `${num(value / (unit === 'TiB' ? 1024 ** 4 : 1024 ** 3))} ${unit}`;
 }
 
 export interface ChartToolTitles { save: string; restore: string; average: string }
