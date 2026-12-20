@@ -547,7 +547,7 @@
  "Create and edit services": "ایجاد و ویرایش سرویس‌ها",
  "Add traffic to a service": "افزودن ترافیک به سرویس",
  "Limit, block, unlimit, unblock and end services": "محدودسازی، مسدودسازی، رفع محدودی، رفع مسدودی و پایان‌یافته کردن سرویس",
- "Read chart data": "مشاهده داده نمودارها",
+ "Read chart data (only for GET /api/v1/charts/; not required for service usage)": "مشاهده داده نمودارها (فقط برای GET /api/v1/charts/؛ برای مصرف سرویس لازم نیست)",
  "Read traffic purchases": "مشاهده خریدهای ترافیک",
  "Create customer": "ایجاد مشتری",
  "List customers": "لیست مشتریان",

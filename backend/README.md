@@ -46,6 +46,7 @@ remaining are always reported separately (`used_bytes`/`used_display` and
   `applied` when `ends_at` is empty, already passed, or the service is
   expiry-blocked -- immediate (collect first, traffic reset, expiry unblock
   if expiry-blocked; a manual block stays) and `next_ends_at` is optional.
+  The renewal condition is exact: a renewal is applied if and only if ends_at is empty, or ends_at <= now, or expiry_blocked=true; otherwise, when ends_at is in the future and expiry_blocked is not true, the renewal is pending, and the pending renewal is applied at ends_at.
 - Statuses: `active`, `limited`, `blocked`, `inactive`, `ended`, `deleted`.
   `ended` is manual/API only: it runs the device teardown shell
   (`ended_shell`); success becomes `deleted`, failure stays `ended` for
@@ -81,13 +82,13 @@ remaining are always reported separately (`used_bytes`/`used_display` and
   The response is `{"exists": true, "customer": {"id", "customer_code",
   "full_name"}}` or `{"exists": false, "customer": null}` -- email,
   phone and company name are never returned. The public web service
-  has 19 methods in total. Service usage: `GET /api/v1/services/{service_code}/usage/` (`services.read`) returns quota/extra/total/used/remaining in bytes+GiB+display and percent used; chart data per service is `GET /api/v1/charts/?service={service_code}` (`charts.read`). Customer creation stores `phone` exactly as
+  has 19 methods in total. Service usage: `GET /api/v1/services/{service_code}/usage/` (`services.read`) returns quota/extra/total/used/remaining in bytes+GiB+display and percent used; chart data per service is `GET /api/v1/charts/?service={service_code}` (`charts.read`). GET /api/v1/services/{service_code}/usage/ requires only the services.read permission; charts.read is only for GET /api/v1/charts/ and is not required for usage. Customer creation stores `phone` exactly as
   given, with no normalization on save; only the exists check normalizes
   both the stored and the queried value (Persian/Arabic digits to Latin,
   spaces removed) before the exact comparison.
 - Public add-traffic: `gb` may be decimal; `bytes` must be a positive
-  integer and decimal `bytes` are rejected (`traffic_amount_invalid`);
-  when both are sent, `gb` wins and `bytes` is ignored.
+  integer and decimal `bytes` are rejected (`traffic_amount_invalid`).
+  If both gb and bytes are sent together, no error is returned for sending both: gb wins and bytes is ignored entirely.
 - Public charts and purchases: the `service` (service code) and `customer`
   (customer code) filters combine with AND and neither takes priority;
   an unknown service or customer code returns an empty result.
