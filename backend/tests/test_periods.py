@@ -11,7 +11,7 @@ from rest_framework.test import APIClient
 
 from core.crypto import encrypt
 from core.models import Customer, Device, DeviceOperations, Monitor, Service, Shell
-from core.periods import end_service, process_service_periods, renew_service
+from core.periods import SnapshotUnavailable, end_service, manual_reset, process_service_periods, renew_service
 from core.tasks import collect_monitor
 
 User = get_user_model()
@@ -102,6 +102,32 @@ class PeriodTests(TestCase):
         self.assertEqual(counts["billing_reset"], 1)
         self.assertEqual((s.used_bytes, s.baseline_bytes), (0, 900))
         self.assertEqual(s.ends_at, dt(2027, 2, 20))
+
+    def test_manual_reset_collects_first_and_keeps_dates(self):
+        s = self.make_service(status="limited")
+        renew_service(s, dt(2027, 1, 21), dt(2027, 2, 20), now=dt(2027, 1, 10))
+        manual_reset(s, now=dt(2027, 1, 15))
+        s.refresh_from_db()
+        self.assertEqual((s.used_bytes, s.extra_traffic_bytes, s.baseline_bytes),
+                         (0, 0, 900))
+        self.assertEqual(s.status, "active")
+        self.assertEqual(s.ends_at, dt(2027, 1, 21))  # dates untouched
+        self.assertEqual(s.next_ends_at, dt(2027, 2, 20))  # renewal untouched
+        # NfSen down: nothing resets.
+        s.used_bytes = 300
+        s.save(update_fields=["used_bytes"])
+        with patch("core.periods.nfsen.collect_batch",
+                   side_effect=RuntimeError("nfsen down")):
+            with self.assertRaises(SnapshotUnavailable):
+                manual_reset(s, now=dt(2027, 1, 16))
+        s.refresh_from_db()
+        self.assertEqual(s.used_bytes, 300)
+        # Endpoint works for admin.
+        r = self.client.post(f"/api/v1/services/{s.id}/reset-traffic/", {},
+                             format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        s.refresh_from_db()
+        self.assertEqual(s.used_bytes, 0)
 
     def test_block_at_due_without_renewal_all_modes(self):
         for i, mode in enumerate(("billing", "jalali_monthly", "none")):

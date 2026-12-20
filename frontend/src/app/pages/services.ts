@@ -217,6 +217,9 @@ const ENGLISH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
                         <app-icon name="trash" [size]="17" />
                       </button>
                       @if (s.status !== 'deleted' && s.status !== 'ended') {
+                        <button type="button" class="btn btn-sm" (click)="openReset(s)">
+                          <app-icon name="refresh" [size]="16" />{{ i18n.t('ریست دستی', 'Manual reset') }}
+                        </button>
                         <button type="button" class="btn btn-sm" (click)="openRenew(s)">
                           <app-icon name="refresh" [size]="16" />{{ i18n.t('تمدید', 'Renew') }}
                         </button>
@@ -501,6 +504,25 @@ const ENGLISH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
         </div>
       </app-modal>
 
+      <app-modal [open]="resetting() !== null" (close)="resetting.set(null)"
+                 [title]="i18n.t('ریست دستی ترافیک', 'Manual traffic reset')">
+        @if (resetting(); as s) {
+          <p class="muted" style="margin-top:0">
+            <span class="mono" dir="ltr">{{ s.server_name }}</span>
+            ({{ i18n.t('شناسه سرویس', 'Service code') }}:
+            <span class="mono" dir="ltr">{{ s.service_code }}</span>)
+          </p>
+        }
+        <p>{{ i18n.t('اول همین لحظه از پایشگر جمع‌آوری می‌شود، بعد مصرف صفر و ترافیک اضافه خریداری‌شده پاک می‌شود و محدودیت سرویس برداشته می‌شود. تاریخ شروع و پایان و تمدید ثبت‌شده دست نمی‌خورند.', 'Traffic is collected from the monitor at this moment first, then usage resets to zero, purchased extra traffic is cleared and any limit is lifted. Start/end dates and any registered renewal are untouched.') }}</p>
+        @if (resetError()) { <p class="field-error">{{ resetError() }}</p> }
+        <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:20px;flex-wrap:wrap">
+          <button type="button" class="btn" (click)="resetting.set(null)">{{ i18n.d('cancel') }}</button>
+          <button type="button" class="btn btn-primary" [disabled]="resetBusy()" (click)="confirmReset()">
+            <app-icon name="refresh" [size]="18" />{{ i18n.t('ریست دستی', 'Manual reset') }}
+          </button>
+        </div>
+      </app-modal>
+
       <app-modal [open]="ending() !== null" (close)="ending.set(null)"
                  [title]="i18n.t('پایان‌یافته', 'End service')">
         @if (ending(); as s) {
@@ -550,6 +572,9 @@ export class ServicesPage {
   renewTarget = signal<ServiceItem | null>(null);
   renewSaving = signal(false);
   renewErrors = signal<Record<string, string[]>>({});
+  resetting = signal<ServiceItem | null>(null);
+  resetBusy = signal(false);
+  resetError = signal('');
   ending = signal<ServiceItem | null>(null);
   endBusy = signal(false);
   endError = signal('');
@@ -949,6 +974,33 @@ export class ServicesPage {
         const err = e as ApiError;
         this.renewErrors.set(err.fields ?? {});
         if (!err.fields || !Object.keys(err.fields).length) this.toasts.err(err.detail);
+      },
+    });
+  }
+
+  openReset(s: ServiceItem): void {
+    this.resetError.set('');
+    this.resetting.set(s);
+  }
+
+  confirmReset(): void {
+    const target = this.resetting();
+    if (!target) return;
+    this.resetBusy.set(true);
+    this.resetError.set('');
+    this.api.post<ServiceItem>(`services/${target.id}/reset-traffic/`, {}, false).subscribe({
+      next: () => {
+        this.resetBusy.set(false);
+        this.resetting.set(null);
+        this.toasts.ok(this.i18n.t('ترافیک سرویس ریست شد.', 'Service traffic was reset.'));
+        this.load();
+      },
+      error: (e: unknown) => {
+        this.resetBusy.set(false);
+        const err = e as ApiError;
+        const detail = err.diagnostic ? `${err.detail} — ${err.diagnostic}` : err.detail;
+        this.resetError.set(detail);
+        this.toasts.err(detail);
       },
     });
   }

@@ -46,7 +46,12 @@ def jalali_month_start(today=None):
 def anchor_date(service):
     """Local date collection counts from, per reset mode."""
     if service.reset_mode == "jalali_monthly":
-        return jalali_month_start()
+        month_start = jalali_month_start()
+        anchor = service.period_anchor_at
+        if anchor and timezone.localtime(anchor).date() > month_start:
+            # Manual reset inside the month re-anchored collection.
+            return timezone.localtime(anchor).date()
+        return month_start
     anchor = service.period_anchor_at or service.starts_at or service.created_at
     return timezone.localtime(anchor).date() if anchor else timezone.localdate()
 
@@ -241,3 +246,18 @@ def end_service(service):
         log("system", "system", f"ended shell failed {service.server_name}",
             execution.error if execution else "")
     return execution
+
+
+def manual_reset(service, now=None):
+    """Admin manual traffic reset: collect at this moment first, then
+    reset to the default quota. Raises SnapshotUnavailable when NfSen
+    does not answer (nothing resets), ValueError("status") for
+    ended/deleted. Period dates and pending renewal are untouched."""
+    if service.status in ("ended", "deleted"):
+        raise ValueError("status")
+    now = now or timezone.now()
+    baseline = _snapshot_baseline(service, now)
+    reset_traffic(service, now, baseline=baseline)
+    log("system", "system", f"manual traffic reset {service.server_name}",
+        f"mode={service.reset_mode}")
+    return service

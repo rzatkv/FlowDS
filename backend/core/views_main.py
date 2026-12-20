@@ -30,7 +30,7 @@ from .serializers import (ApiKeySerializer, ApiRoleSerializer, CustomerSerialize
                           MonitorSerializer, ServiceSerializer, ShellSerializer, StaffRoleSerializer,
                           StaffSerializer, TerminalLogSerializer, TrafficAlertSerializer,
                           TrafficPurchaseSerializer)
-from .periods import SnapshotUnavailable, end_service, renew_service
+from .periods import SnapshotUnavailable, end_service, manual_reset, renew_service
 from .shellrules import terminal_blocked, validate_shell
 from .stats import chart_data, stats_cards
 from .tasks import collect_monitor, jalali_month_start
@@ -382,6 +382,7 @@ class ServiceViewSet(BaseViewSet):
     search_fields = ["service_code", "server_name", "ip_addresses", "interface_name"]
     permission_map = crud_map("services", {"add_traffic": "services.add_traffic",
                                            "renew": "services.edit",
+                                           "reset_traffic": "services.control",
                                            "end": "services.control"})
 
     def get_queryset(self):
@@ -444,6 +445,19 @@ class ServiceViewSet(BaseViewSet):
         data = self.get_serializer(service).data
         data["renewal"] = result
         return Response(data)
+
+    @action(detail=True, methods=["post"], url_path="reset-traffic")
+    def reset_traffic(self, request, pk=None):
+        service = self.get_object()
+        try:
+            manual_reset(service)
+        except ValueError:
+            return error_response(request, "validation_error", 400, field="status")
+        except SnapshotUnavailable as exc:
+            return error_response(request, "collect_failed", 502, diagnostic=str(exc))
+        log("admin", request.user.username,
+            f"manual reset {service.server_name}", "", request)
+        return Response(self.get_serializer(service).data)
 
     @action(detail=True, methods=["post"], url_path="end")
     def end(self, request, pk=None):

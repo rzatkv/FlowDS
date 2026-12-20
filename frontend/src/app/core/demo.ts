@@ -411,7 +411,7 @@ function handle(method: string, path: string, params: URLSearchParams, body: Rec
       : { ok: true, output: 'NfSen API reachable', error: null, detail: null };
   }
 
-  const serviceAction = /^services\/(\d+)\/(add-traffic|limit|block|unlimit|unblock|renew|end)$/.exec(seg);
+  const serviceAction = /^services\/(\d+)\/(add-traffic|limit|block|unlimit|unblock|renew|reset-traffic|end)$/.exec(seg);
   if (serviceAction) {
     const s = services.find((x) => x.id === Number(serviceAction[1]));
     if (s) {
@@ -435,6 +435,12 @@ function handle(method: string, path: string, params: URLSearchParams, body: Rec
         }
         Object.assign(s, enrich('services', s));
         return { ...s, renewal: applied ? 'applied' : 'pending' };
+      } else if (serviceAction[2] === 'reset-traffic') {
+        s['used_bytes'] = 0;
+        s['extra_traffic_bytes'] = 0;
+        if (s['status'] === 'limited') s['status'] = 'active';
+        Object.assign(s, enrich('services', s));
+        return s;
       } else if (serviceAction[2] === 'end') {
         s['status'] = 'deleted';
         s['expiry_blocked'] = false;
