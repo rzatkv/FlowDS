@@ -157,6 +157,44 @@ def renew_service(service, next_starts_at=None, next_ends_at=None, now=None):
     return "pending", None
 
 
+def update_service_period(service, ends_at, now=None):
+    """Admin correction of the CURRENT period end (ends_at), immediate.
+
+    Unlike renew_service this is not a renewal registration: ends_at
+    moves right away, even into the past (the expiry tick then blocks
+    or applies a still-pending renewal on its next run). A pending
+    renewal whose next_ends_at no longer extends beyond the new
+    ends_at is superseded and cleared; a renewal ending later stays.
+    If the service was expiry-blocked and the new end is in the
+    future, the unblock shell runs (restore_service); it stays
+    blocked if that shell fails or traffic is exhausted.
+    Raises ValueError("status") for ended/deleted services.
+    Returns a dict describing what happened.
+    """
+    now = now or timezone.now()
+    if service.status in ("ended", "deleted"):
+        raise ValueError("status")
+    old_ends = service.ends_at
+    cleared = False
+    fields = ["ends_at", "updated_at"]
+    service.ends_at = ends_at
+    if service.next_ends_at is not None and service.next_ends_at <= ends_at:
+        service.next_starts_at = None
+        service.next_ends_at = None
+        cleared = True
+        fields += ["next_starts_at", "next_ends_at"]
+    service.save(update_fields=fields)
+    unblocked = False
+    if service.expiry_blocked and ends_at > now:
+        restore_service(service)
+        service.refresh_from_db()
+        unblocked = not service.expiry_blocked and service.status == "active"
+    log("system", "system", f"period end updated {service.server_name}",
+        f"{old_ends} -> {ends_at}")
+    return {"ends_at": ends_at, "pending_renewal_cleared": cleared,
+            "unblocked": unblocked}
+
+
 def _block_at_expiry(service):
     ops = getattr(service.device, "operations", None)
     execution = run_shell_execution(service.device,

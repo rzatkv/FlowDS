@@ -548,7 +548,7 @@ function handle(method: string, path: string, params: URLSearchParams, body: Rec
       : { ok: true, output: 'NfSen API reachable', error: null, detail: null };
   }
 
-  const serviceAction = /^services\/(\d+)\/(add-traffic|limit|block|unlimit|unblock|renew|reset-traffic|end)$/.exec(seg);
+  const serviceAction = /^services\/(\d+)\/(add-traffic|limit|block|unlimit|unblock|renew|period|reset-traffic|end)$/.exec(seg);
   if (serviceAction) {
     const s = services.find((x) => x.id === Number(serviceAction[1]));
     if (s) {
@@ -572,6 +572,17 @@ function handle(method: string, path: string, params: URLSearchParams, body: Rec
         }
         Object.assign(s, enrich('services', s));
         return { ...s, renewal: applied ? 'applied' : 'pending' };
+      } else if (serviceAction[2] === 'period') {
+        const cleared = !!s['next_ends_at']
+          && Date.parse(String(s['next_ends_at'])) <= Date.parse(String(body['ends_at']));
+        if (cleared) { s['next_starts_at'] = null; s['next_ends_at'] = null; }
+        s['ends_at'] = body['ends_at'] ?? null;
+        let unblocked = false;
+        if (s['expiry_blocked'] === true && Date.parse(String(body['ends_at'])) > Date.now()) {
+          s['expiry_blocked'] = false; s['status'] = 'active'; unblocked = true;
+        }
+        Object.assign(s, enrich('services', s));
+        return { ...s, pending_renewal_cleared: cleared, unblocked };
       } else if (serviceAction[2] === 'reset-traffic') {
         s['used_bytes'] = 0;
         s['extra_traffic_bytes'] = 0;

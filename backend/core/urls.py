@@ -104,6 +104,8 @@ urlpatterns = [
          _dispatch(_not_public, views_public.PublicServiceUsageView.as_view())),
     path("services/<str:service_code>/add-traffic/", _service_add_traffic),
     path("services/<str:service_code>/renew/", _service_renew),
+    path("services/<str:service_code>/period/",
+         _dispatch(_not_public, views_public.PublicPeriodServiceView.as_view())),
     path("services/<str:service_code>/end/", _service_end),
     path("services/<str:service_code>/reset-traffic/", _service_reset_traffic),
     path("services/<str:service_code>/limit/", views_public.PublicLimitServiceView.as_view()),

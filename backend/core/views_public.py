@@ -10,7 +10,8 @@ from .common import (_shell_ok, log, run_initial_or_delete, run_shell_execution,
                      restore_service, control_service)
 from .messages import error_response
 from .models import ApiKey, Customer, Device, Monitor, Service, TrafficPurchase
-from .periods import SnapshotUnavailable, end_service, renew_service
+from .periods import (SnapshotUnavailable, end_service, renew_service,
+                      update_service_period)
 from .pagination import StandardPagination
 from .serializers import (CustomerSerializer, ExecutionSerializer,
                           PublicDeviceSerializer, PublicMonitorSerializer,
@@ -392,6 +393,37 @@ class PublicRenewServiceView(PublicView):
         log("api", request.api_key.name, f"renew {service.server_name}", result, request)
         data = ServiceSerializer(service).data
         data["renewal"] = result
+        return Response(data)
+
+
+class PublicPeriodServiceView(PublicView):
+    """Admin correction of the current period end, effective immediately.
+
+    Body: {ends_at} ISO datetime. Unlike renew, ends_at moves now
+    (WHMCS next-due-date edits sync through here). A pending renewal
+    ending at or before the new ends_at is cleared; an expiry-blocked
+    service with a future ends_at is unblocked. Ended/deleted -> 400.
+    """
+    required_api_permission = "services.write"
+
+    def patch(self, request, service_code):
+        from django.utils.dateparse import parse_datetime
+        service = get_object_or_404(Service, service_code=service_code)
+        raw = request.data.get("ends_at")
+        ends = parse_datetime(str(raw)) if raw else None
+        if ends is None:
+            return error_response(request, "invalid_date", 400, field="ends_at")
+        if timezone.is_naive(ends):
+            ends = timezone.make_aware(ends, timezone.get_current_timezone())
+        try:
+            result = update_service_period(service, ends)
+        except ValueError as exc:
+            return error_response(request, "validation_error", 400, field=str(exc))
+        log("api", request.api_key.name,
+            f"period {service.server_name}", str(ends), request)
+        data = ServiceSerializer(service).data
+        data["pending_renewal_cleared"] = result["pending_renewal_cleared"]
+        data["unblocked"] = result["unblocked"]
         return Response(data)
 
 

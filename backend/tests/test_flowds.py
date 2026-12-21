@@ -623,7 +623,7 @@ class FlowDSTests(TestCase):
         # Docs/Postman list the method (19 public methods in total).
         r = self.client.get("/api/v1/api-docs/")
         paths = [e["path"] for e in r.data["endpoints"]]
-        self.assertEqual(len(paths), 19)
+        self.assertEqual(len(paths), 20)
         self.assertTrue(any(p.startswith("/api/v1/customers/exists/")
                             for p in paths), paths)
         self.assertIn("customer_lookup_invalid", str(r.data["errors"]))
@@ -701,7 +701,7 @@ class FlowDSTests(TestCase):
         # Docs/Postman list usage (19 methods).
         r = self.client.get("/api/v1/api-docs/")
         paths = [e["path"] for e in r.data["endpoints"]]
-        self.assertEqual(len(paths), 19)
+        self.assertEqual(len(paths), 20)
         self.assertTrue(any("usage" in p for p in paths), paths)
         r = self.client.get("/api/v1/api-docs/postman/")
         self.assertIn("/api/v1/services/{service_code}/usage/", r.content.decode())

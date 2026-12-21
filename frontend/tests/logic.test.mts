@@ -106,12 +106,13 @@ assert.deepEqual(todayJalali(), toJalaali(tg.gy, tg.gm, tg.gd));
 assert.match(i18nSrc, /timeZone: PANEL_TIME_ZONE/);
 assert.match(i18nSrc, /panelWallTimeToUtcMs/);
 
-// Web-service docs: 19 endpoint cards incl. the customer-exists check
+// Web-service docs: 20 endpoint cards incl. the customer-exists check
 // and the service-usage method (services.read; charts charts.read)
 // (customers.read), the help section mentions it, and the demo answers it
 // with a real 400 for a wrong parameter count.
 const apisSrc = readFileSync(new URL('../src/app/pages/apis.ts', import.meta.url), 'utf8');
-assert.equal([...apisSrc.matchAll(/^\s+id: '[a-z-]+', method:/gm)].length, 19);
+assert.equal([...apisSrc.matchAll(/^\s+id: '[a-z-]+', method:/gm)].length, 20);
+assert.match(apisSrc, /id: 'period-service', method: 'PATCH', path: 'services\/SRV-2001\/period\/', permission: 'services\.write'/);
 assert.match(apisSrc, /id: 'service-usage', method: 'GET', path: 'services\/SRV-2001\/usage\/', permission: 'services\.read'/);
 assert.match(apisSrc, /id: 'charts'[^}]*permission: 'charts\.read'/s);
 assert.match(apisSrc, /id: 'customer-exists', method: 'GET', path: 'customers\/exists\/\?customer_code=/);

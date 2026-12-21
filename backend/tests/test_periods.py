@@ -292,3 +292,78 @@ class PeriodTests(TestCase):
         s.refresh_from_db()
         self.assertEqual(s.status, "active")  # null ends_at: no auto-block
         self.assertEqual(s.used_bytes, 900)  # none: never reset
+
+    def _period_client(self, permissions):
+        import hashlib
+        from core.models import ApiKey, ApiRole
+        role = ApiRole.objects.create(
+            name="period-" + "-".join(permissions), permissions=permissions)
+        raw = "flowds_period_" + "_".join(permissions).replace(".", "_")
+        ApiKey.objects.create(
+            name="period-key", role=role,
+            key_hash=hashlib.sha256(raw.encode()).hexdigest(),
+            key_enc=encrypt(raw))
+        c = APIClient()
+        return c, {"HTTP_AUTHORIZATION": f"Bearer {raw}"}
+
+    def test_period_patch_moves_ends_at_immediately(self):
+        # Pending renewal registered; admin correction still moves the
+        # CURRENT ends_at now (renew alone never would).
+        s = self.make_service(next_starts_at=dt(2027, 1, 21),
+                              next_ends_at=dt(2027, 2, 20))
+        c, auth = self._period_client(["services.write"])
+        r = c.patch("/api/v1/services/S1/period/",
+                    {"ends_at": "2027-03-01T00:00:00+03:30"},
+                    format="json", **auth)
+        self.assertEqual(r.status_code, 200, r.data)
+        s.refresh_from_db()
+        self.assertEqual(s.ends_at, dt(2027, 3, 1, 0))
+        # Pending renewal ending before new ends_at is superseded.
+        self.assertIsNone(s.next_ends_at)
+        self.assertTrue(r.data["pending_renewal_cleared"])
+
+    def test_period_patch_keeps_later_renewal_and_past_date(self):
+        s = self.make_service(next_starts_at=dt(2027, 1, 21),
+                              next_ends_at=dt(2027, 2, 20))
+        c, auth = self._period_client(["services.write"])
+        r = c.patch("/api/v1/services/S1/period/",
+                    {"ends_at": "2026-12-25T00:00:00+03:30"},
+                    format="json", **auth)
+        self.assertEqual(r.status_code, 200, r.data)
+        s.refresh_from_db()
+        self.assertEqual(s.ends_at, dt(2026, 12, 25, 0))
+        self.assertEqual(s.next_ends_at, dt(2027, 2, 20))  # kept
+        self.assertFalse(r.data["pending_renewal_cleared"])
+
+    def test_period_patch_unblocks_expiry_blocked(self):
+        s = self.make_service(status="blocked", expiry_blocked=True,
+                              used_bytes=10, ends_at=dt(2026, 12, 1))
+        c, auth = self._period_client(["services.write"])
+        future = (timezone.now() + timedelta(days=30)).isoformat()
+        r = c.patch("/api/v1/services/S1/period/", {"ends_at": future},
+                    format="json", **auth)
+        self.assertEqual(r.status_code, 200, r.data)
+        s.refresh_from_db()
+        self.assertEqual(s.status, "active")
+        self.assertFalse(s.expiry_blocked)
+        self.assertTrue(r.data["unblocked"])
+
+    def test_period_patch_validation_and_permission(self):
+        s = self.make_service()
+        c, auth = self._period_client(["services.write"])
+        r = c.patch("/api/v1/services/S1/period/", {"ends_at": "junk"},
+                    format="json", **auth)
+        self.assertEqual(r.status_code, 400)
+        r = c.patch("/api/v1/services/S1/period/", {}, format="json", **auth)
+        self.assertEqual(r.status_code, 400)
+        s.status = "ended"
+        s.save()
+        r = c.patch("/api/v1/services/S1/period/",
+                    {"ends_at": "2027-03-01T00:00:00+03:30"},
+                    format="json", **auth)
+        self.assertEqual(r.status_code, 400)
+        c2, auth2 = self._period_client(["services.read"])
+        r = c2.patch("/api/v1/services/S1/period/",
+                     {"ends_at": "2027-03-01T00:00:00+03:30"},
+                     format="json", **auth2)
+        self.assertEqual(r.status_code, 403)
