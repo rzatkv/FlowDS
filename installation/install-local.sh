@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # FlowDS local installer / repair — Debian/Ubuntu + RHEL family (AlmaLinux/Rocky/CentOS/Fedora).
 #
-# Local VPS install: plain HTTP on port 80 only. There is no domain and
-# no certificate handling in this installer at all; the panel is reached
-# by server IP address: http://<server-IP>/
+# Local VPS install: plain HTTP on port 80 only, no certificate handling
+# at all. The panel domain defaults to flowds.dpco.local (override with
+# --domain); point that name at the VPS IP in local DNS or the hosts file.
+# Panel: http://flowds.dpco.local/
 #
 # One-line install:
 #   curl -fsSL https://raw.githubusercontent.com/rzatkv/FlowDS/main/installation/install-local.sh | sudo bash
@@ -34,6 +35,7 @@ FLOWDS_TZ="Asia/Tehran"
 CLOCK_SYNCED=0
 
 REPAIR=0
+DOMAIN="${FLOWDS_DOMAIN:-flowds.dpco.local}"
 ADMIN_USER="${FLOWDS_ADMIN_USER:-admin}"
 ADMIN_EMAIL="${FLOWDS_ADMIN_EMAIL:-}"
 ADMIN_PASSWORD="${FLOWDS_ADMIN_PASSWORD:-}"
@@ -62,8 +64,9 @@ trap 'die "Installation stopped at line ${LINENO} (exit code $?)."' ERR
 
 usage() {
     cat >&3 <<'EOF'
-FlowDS local installer (plain HTTP on port 80, no domain, no certificate)
+FlowDS local installer (plain HTTP on port 80, no certificate)
   --repair              Update/repair: fresh code, dependencies, build, migrate, restart
+  --domain <domain>     Local panel domain (default: flowds.dpco.local)
   --admin-user <name>   Initial admin username (default: admin)
   --help                Show this help
 EOF
@@ -72,6 +75,7 @@ EOF
 while [ $# -gt 0 ]; do
     case "$1" in
         --repair) REPAIR=1; shift ;;
+        --domain) DOMAIN="${2:-}"; shift 2 ;;
         --admin-user) ADMIN_USER="${2:-}"; shift 2 ;;
         --help|-h) usage; exit 0 ;;
         *) die "Unknown option: $1 (see --help)" ;;
@@ -80,6 +84,7 @@ done
 
 [ "$(id -u)" -eq 0 ] || die "This installer must run as root: sudo bash install.sh"
 printf '%s' "${ADMIN_USER}" | grep -qE '^[A-Za-z0-9_.-]+$' || die "Admin username may only contain letters, digits and _ . -"
+printf '%s' "${DOMAIN}" | grep -qE '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$' || die "Invalid local domain: ${DOMAIN}"
 
 # ---------------------------------------------------------------- OS detect
 [ -r /etc/os-release ] || die "Operating system not detected (/etc/os-release missing)."
@@ -99,6 +104,7 @@ say "  ----------------------------------------"
 say "  Operating system : ${PRETTY_NAME:-$OS_ID}"
 say "  Family           : ${FAMILY}"
 say "  Mode             : $([ "${REPAIR}" -eq 1 ] && echo repair || echo install)"
+say "  Domain           : ${DOMAIN}"
 say "  Log file         : ${INSTALL_LOG}"
 say ""
 step "Checking operating system"; tick
@@ -524,14 +530,14 @@ if [ ! -f "${ENV_FILE}" ]; then
     DB_PASS="$(gen_password)"
     REDIS_PASS="$(gen_secret)"
     SECRET_KEY="$(gen_secret)$(gen_secret)"
-    # Local install: the panel is opened by server IP address, so Django
-    # must accept that Host header (and any local hostname used for it).
-    ALLOWED="*"
+    # Django must accept the local domain (and IP/localhost as fallback).
+    ALLOWED="${DOMAIN},localhost,127.0.0.1,*"
     umask 027
     cat > "${ENV_FILE}" <<EOF
 FLOWDS_SECRET_KEY=${SECRET_KEY}
 FLOWDS_DEBUG=0
 FLOWDS_ALLOWED_HOSTS=${ALLOWED}
+FLOWDS_DOMAIN=${DOMAIN}
 FLOWDS_DB_NAME=flowds
 FLOWDS_DB_USER=flowds
 FLOWDS_DB_PASSWORD=${DB_PASS}
@@ -552,7 +558,7 @@ else
     log "Existing config file kept (repair/reinstall does not change secrets)."
     # Local install serves plain HTTP by IP address: accept any Host and
     # never mark cookies Secure / send HSTS, or login over HTTP breaks.
-    for kv in "FLOWDS_ALLOWED_HOSTS=*" "FLOWDS_COOKIE_SECURE=0" "FLOWDS_HSTS_SECONDS=0"; do
+    for kv in "FLOWDS_ALLOWED_HOSTS=${DOMAIN},localhost,127.0.0.1,*" "FLOWDS_DOMAIN=${DOMAIN}" "FLOWDS_COOKIE_SECURE=0" "FLOWDS_HSTS_SECONDS=0"; do
         key="${kv%%=*}"
         if grep -q "^${key}=" "${ENV_FILE}"; then
             sed -i "s|^${key}=.*|${kv}|" "${ENV_FILE}"
@@ -788,7 +794,7 @@ tick
 step "Configuring Nginx"
 # ------------------------------------------------------------------- nginx
 log "Configuring Nginx"
-SERVER_NAME="_"
+SERVER_NAME="${DOMAIN}"
 # Global fingerprint hiding (http level): no version, no OS.
 mkdir -p /etc/nginx/conf.d
 {
@@ -880,18 +886,18 @@ for svc in ${VERIFY_SERVICES}; do
 done
 HEALTH=""
 for _ in $(seq 1 20); do
-    HEALTH="$(curl -fsS -H "Host: localhost" "http://127.0.0.1:${WEB_PORT}/health/" 2>/dev/null || true)"
+    HEALTH="$(curl -fsS -H "Host: ${DOMAIN}" "http://127.0.0.1:${WEB_PORT}/health/" 2>/dev/null || true)"
     [ -n "${HEALTH}" ] && break
     sleep 2
 done
 [ -n "${HEALTH}" ] || die "No health response from the backend: journalctl -u flowds-web -n 50"
 log "Backend health: ${HEALTH}"
-NGINX_HEALTH="$(curl -fsS -H "Host: localhost" "http://127.0.0.1/health/" 2>/dev/null || true)"
+NGINX_HEALTH="$(curl -fsS -H "Host: ${DOMAIN}" "http://127.0.0.1/health/" 2>/dev/null || true)"
 [ -n "${NGINX_HEALTH}" ] || die "No health response from Nginx."
 log "Nginx health: ${NGINX_HEALTH}"
 for pwa_path in /manifest.webmanifest /ngsw-worker.js /ngsw.json /icons/icon-192.png /icons/icon-512.png /icons/icon-maskable-512.png /icons/apple-touch-icon.png; do
     [ -s "${WWW_ROOT}${pwa_path}" ] || die "PWA file missing from web root: ${pwa_path}"
-    curl -fsS -o /dev/null -H "Host: localhost" "http://127.0.0.1${pwa_path}" \
+    curl -fsS -o /dev/null -H "Host: ${DOMAIN}" "http://127.0.0.1${pwa_path}" \
         || die "PWA file not served by Nginx: ${pwa_path}"
 done
 log "PWA manifest, service worker and icons are served by Nginx."
@@ -901,14 +907,14 @@ log "PWA manifest, service worker and icons are served by Nginx."
 SHELL_HTML="$(cat "${WWW_ROOT}/index.html")"
 for asset in $(printf '%s' "${SHELL_HTML}" | grep -oE '(href|src)="[^"]+\.(css|js)"' | sed -E 's/^(href|src)="//; s/"$//' | sort -u); do
     [ -s "${WWW_ROOT}/${asset}" ] || die "Build asset missing from web root: ${asset}"
-    ASSET_HDRS="$(curl -fsSI -H "Host: localhost" "http://127.0.0.1/${asset}" 2>/dev/null || true)"
+    ASSET_HDRS="$(curl -fsSI -H "Host: ${DOMAIN}" "http://127.0.0.1/${asset}" 2>/dev/null || true)"
     case "${asset}" in
         *.css) printf '%s' "${ASSET_HDRS}" | grep -qi '^content-type:.*text/css' || die "CSS asset not served as text/css: ${asset}" ;;
         *.js) printf '%s' "${ASSET_HDRS}" | grep -qiE '^content-type:.*(javascript|ecmascript)' || die "JS asset not served as JavaScript: ${asset}" ;;
     esac
 done
 log "Shell CSS/JS assets are served by Nginx with correct content types."
-SERVER_HDR="$(curl -sI -H "Host: localhost" "http://127.0.0.1/" | grep -i '^server:' || true)"
+SERVER_HDR="$(curl -sI -H "Host: ${DOMAIN}" "http://127.0.0.1/" | grep -i '^server:' || true)"
 case "${SERVER_HDR}" in
     *[0-9]*.[0-9]*|*Ubuntu*|*Debian*|*CentOS*|*AlmaLinux*)
         warn "Server header still exposes version/OS: ${SERVER_HDR}" ;;
@@ -920,7 +926,8 @@ SERVER_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 [ -n "${SERVER_IP}" ] || SERVER_IP="<server-IP>"
 say ""
 say "  FlowDS installation completed successfully."
-say "  Panel URL        : http://${SERVER_IP}/"
+say "  Panel URL        : http://${DOMAIN}/"
+say "  Point ${DOMAIN} to ${SERVER_IP} in local DNS or the hosts file."
 if [ "${ADMIN_CREATED}" -eq 1 ]; then
     say "  Admin username   : ${ADMIN_USER}"
     say "  Admin password   : ${ADMIN_PASSWORD}  (shown only once)"
