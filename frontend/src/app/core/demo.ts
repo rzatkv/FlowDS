@@ -70,6 +70,18 @@ const monitors: Row[] = [
   { id: 2, device_name: 'NetFlow-Collector-02', nfsen_ip: '172.16.1.235', nfsen_domain: 'https://netflow2.example.ir/nfsen-api', has_api_key: true, collect_interval_minutes: 5, last_test_ok: true, last_test_at: daysAgo(0, 2), last_collected_at: daysAgo(0, 0) },
 ];
 
+const monitorInterfaces: Record<number, Record<string, unknown>[]> = {
+  1: [
+    { router: 'Cisco7606', router_name: 'Cisco7606', ifindex: 60, interface: 'Port-channel2.1351', interface_name: 'Port-channel2.1351', ifname: 'Port-channel2.1351', description: 'RESPINA-IXP', label: 'Port-channel2.1351 (RESPINA-IXP)' },
+    { router: 'Cisco7606', router_name: 'Cisco7606', ifindex: 84, interface: 'Port-channel2.2026', interface_name: 'Port-channel2.2026', ifname: 'Port-channel2.2026', description: 'Customer-A', label: 'Port-channel2.2026 (Customer-A)' },
+    { router: 'Cisco7606', router_name: 'Cisco7606', ifindex: 101, interface: 'Port-channel2.101', interface_name: 'Port-channel2.101', ifname: 'Port-channel2.101', description: '', label: 'Port-channel2.101' },
+  ],
+  2: [
+    { router: 'Nexus9000v', router_name: 'Nexus9000v', ifindex: 25, interface: 'Port-channel1.2008', interface_name: 'Port-channel1.2008', ifname: 'Port-channel1.2008', description: 'Uplink-Main', label: 'Port-channel1.2008 (Uplink-Main)' },
+    { router: 'Nexus9000v', router_name: 'Nexus9000v', ifindex: 40, interface: 'Ethernet1/40', interface_name: 'Ethernet1/40', ifname: 'Ethernet1/40', description: '', label: 'Ethernet1/40' },
+  ],
+};
+
 function service(id: number, code: string, server: string, customer: number, totalGiB: number, usedGiB: number, status: string, bw: number, iface: string): Row {
   const c = customers.find((x) => x.id === customer);
   return {
@@ -495,6 +507,35 @@ function handle(method: string, path: string, params: URLSearchParams, body: Rec
     if (rest === 'executions') return paged(executions, params);
     const execMatch = /^executions\/(\d+)$/.exec(rest);
     if (execMatch) return executions.find((e) => e.id === Number(execMatch[1])) ?? executions[0];
+  }
+
+  const monitorInterfacesMatch = /^monitors\/(\d+)\/interfaces(?:\/(\d+))?$/.exec(seg);
+  if (monitorInterfacesMatch) {
+    const monitorId = Number(monitorInterfacesMatch[1]);
+    const rows = monitorInterfaces[monitorId] ?? (monitorInterfaces[monitorId] = []);
+    const rowOf = (b: Record<string, unknown>): Record<string, unknown> => {
+      const name = String(b['interface_name'] ?? '');
+      const desc = String(b['description'] ?? '');
+      const router = String(b['router_name'] ?? b['new_router_name'] ?? 'Cisco7606');
+      return {
+        router, router_name: router, ifindex: Number(b['new_ifindex'] ?? b['ifindex'] ?? 0),
+        interface: name, interface_name: name, ifname: name, description: desc,
+        label: desc ? `${name} (${desc})` : name,
+      };
+    };
+    if (!monitorInterfacesMatch[2]) {
+      if (method === 'GET') return { interfaces: rows, source: 'mysql' };
+      const row = rowOf(body);
+      rows.push(row);
+      return { ok: true, interface: row };
+    }
+    const i = rows.findIndex((r) => Number(r['ifindex']) === Number(monitorInterfacesMatch[2]));
+    if (method === 'DELETE') {
+      const deleted = i >= 0 ? rows.splice(i, 1)[0] : {};
+      return { ok: true, deleted };
+    }
+    if (i >= 0) rows[i] = rowOf({ ...rows[i], ...body });
+    return { ok: true, interface: rows[i] ?? {} };
   }
 
   const monitorMatch = /^monitors\/(\d+)\/(test-connection|collect)$/.exec(seg);

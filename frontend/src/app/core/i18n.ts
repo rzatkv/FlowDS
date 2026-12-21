@@ -33,6 +33,7 @@ export const DICT: Record<string, { fa: string; en: string }> = {
   devices: { fa: 'دستگاه‌ها', en: 'Devices' },
   monitoringMenu: { fa: 'سیستم پایشگر', en: 'Monitoring System' },
   monitors: { fa: 'پایشگر ترافیک', en: 'Traffic Monitor' },
+  monitorControl: { fa: 'کنترل پایشگر', en: 'Monitor Control' },
   purchases: { fa: 'گزارش خرید ترافیک', en: 'Traffic Purchase Report' },
   stats: { fa: 'آمار و نمودارها', en: 'Statistics & Charts' },
   notificationMenu: { fa: 'سامانه اعلان', en: 'Notification System' },

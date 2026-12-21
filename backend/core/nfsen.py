@@ -1,6 +1,7 @@
 """Client for nfsen-traffic-api (health, interfaces, batch traffic)."""
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from .crypto import decrypt
@@ -85,6 +86,35 @@ def test_monitor(monitor, api_key=None):
         if routers and monitor.device_name not in routers:
             return False, {"device_name": ["نام دستگاه در سرور NfSen پیدا نشد"]}, "نام دستگاه در سرور NfSen پیدا نشد"
     return True, {}, "اتصال موفقیت آمیز بود"
+
+
+def list_interfaces(monitor):
+    """(status, data) — interface rows of this NfSen server (MySQL-backed)."""
+    status, data, _ = _request(monitor, "GET", "/api/v1/interfaces")
+    return status, data
+
+
+def create_interface(monitor, payload):
+    """(status, data) — add one interface {ifindex, interface_name, ...}."""
+    status, data, _ = _request(monitor, "POST", "/api/v1/interfaces",
+                               payload=payload)
+    return status, data
+
+
+def update_interface(monitor, ifindex, payload):
+    """(status, data) — edit the interface with this ifIndex."""
+    status, data, _ = _request(
+        monitor, "PUT", f"/api/v1/interfaces/{int(ifindex)}", payload=payload)
+    return status, data
+
+
+def delete_interface(monitor, ifindex, router_name=None):
+    """(status, data) — delete the interface with this ifIndex."""
+    path = f"/api/v1/interfaces/{int(ifindex)}"
+    if router_name:
+        path += "?" + urllib.parse.urlencode({"router_name": router_name})
+    status, data, _ = _request(monitor, "DELETE", path)
+    return status, data
 
 
 def collect_batch(monitor, interfaces, date_from, date_to):

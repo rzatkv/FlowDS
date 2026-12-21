@@ -100,6 +100,20 @@ const SECTIONS: HelpSection[] = [
     ],
   },
   {
+    id: 'monitor-control', icon: 'monitor-control', mock: 'device',
+    titleFa: 'کنترل پایشگر', titleEn: 'Monitor control',
+    linesFa: [
+      'در صفحه کنترل پایشگر، زیر پایشگر ترافیک، اول سرور پایشگر از دراپ‌داون انتخاب می‌شود و بعد لیست اینترفیس‌های همان سرور NfSen در جدول زیر آن بارگذاری می‌شود؛ کلید وب‌سرویس سرور هرگز به مرورگر نمی‌آید و همه درخواست‌ها از بک‌اند پنل رد می‌شوند.',
+      'افزودن اینترفیس با پاپ‌آپ است: ifIndex، نام اینترفیس، نام روتر و توضیحات؛ ویرایش هم با پاپ‌آپ پیش‌پر شده انجام می‌شود و حذف با وارد کردن دوباره نام اینترفیس تأیید می‌شود. ifIndex یا نام تکراری با خطای سرور رد می‌شود.',
+      'روی جدول جستجوی آزاد، فیلتر روتر و توضیحات، بازه ifIndex، مرتب‌سازی ستون‌ها و صفحه‌بندی با انتخاب تعداد در صفحه هست. هر افزودن، ویرایش و حذف و خطای آن‌ها با نام پرسنل در تاریخچه کارهای ادمین‌ها ثبت می‌شود.',
+    ],
+    linesEn: [
+      'On the monitor control page, under traffic monitor, you first select the monitor server from the dropdown and then the interface list of that NfSen server loads in the table below it; the server web-service key never reaches the browser and every request goes through the panel backend.',
+      'Adding an interface uses a popup: ifIndex, interface name, router name and description; editing also uses a prefilled popup, and deletion is confirmed by retyping the interface name. A duplicate ifIndex or name is rejected with the server error.',
+      'The table has free-text search, router and description filters, an ifIndex range, column sorting, and pagination with a per-page choice. Every add, edit and delete and their errors are recorded with the staff name in the admin activity history.',
+    ],
+  },
+  {
     id: 'stats', icon: 'stats', mock: 'chart',
     titleFa: 'گزارش خرید، کارت‌ها و نمودارها', titleEn: 'Purchase report, cards and charts',
     linesFa: [

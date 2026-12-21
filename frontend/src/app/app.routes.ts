@@ -6,6 +6,7 @@ import { LoginPage } from './pages/login';
 import { DashboardPage } from './pages/dashboard';
 import { DevicesPage } from './pages/devices';
 import { AlertsPage, EmailTemplatesPage, MonitorsPage, PurchasesPage, StatsPage } from './pages/monitors';
+import { MonitorControlPage } from './pages/monitor-control';
 import { CustomerControlPage, CustomerTrafficPage, CustomersPage } from './pages/customers';
 import { ServiceControlPage, ServiceTrafficPage, ServicesPage } from './pages/services';
 import { ApiDocsPage, ApiKeysPage, ApiRolesPage } from './pages/apis';
@@ -30,6 +31,7 @@ export const routes: Routes = [
       { path: 'dashboard', component: DashboardPage },
       { path: 'devices', component: DevicesPage },
       { path: 'monitors', component: MonitorsPage },
+      { path: 'monitor-control', component: MonitorControlPage },
       { path: 'purchases', component: PurchasesPage },
       { path: 'stats', component: StatsPage },
       { path: 'alerts', component: AlertsPage },

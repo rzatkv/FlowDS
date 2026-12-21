@@ -18,6 +18,7 @@ const MENU: (MenuItem | MenuGroup)[] = [
   ]},
   { icon: 'gauge', key: 'monitoringMenu', items: [
     { path: '/monitors', icon: 'monitor', key: 'monitors' },
+    { path: '/monitor-control', icon: 'monitor-control', key: 'monitorControl' },
     { path: '/purchases', icon: 'purchases', key: 'purchases' },
     { path: '/stats', icon: 'stats', key: 'stats' },
   ]},

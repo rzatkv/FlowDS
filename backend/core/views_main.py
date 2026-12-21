@@ -263,7 +263,11 @@ class MonitorViewSet(BaseViewSet):
     serializer_class = MonitorSerializer
     search_fields = ["device_name", "nfsen_ip", "nfsen_domain"]
     permission_map = crud_map("monitors", {"test_connection": "monitors.test",
-                                           "collect": "monitors.test"})
+                                           "collect": "monitors.test",
+                                           "interfaces": "monitors.view",
+                                           "interface_create": "monitors.create",
+                                           "interface_update": "monitors.edit",
+                                           "interface_delete": "monitors.delete"})
 
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
@@ -335,6 +339,78 @@ class MonitorViewSet(BaseViewSet):
             f"force collect monitor {monitor.device_name}",
             f"{result.get('updated', 0)}/{result.get('services', 0)} services", request)
         return Response({"ok": True, **ok_detail(request, "collect_success"), **result})
+
+    # --- Monitor control: proxy the NfSen server interface list/CRUD ---
+    # The NfSen API key stays server-side; staff JWT + monitors.*
+    # permissions gate every call, and each change (or failure) is
+    # written to the admin history (LogEntry kind="admin").
+
+    def _interface_proxy(self, request, monitor, action_name, label,
+                         status_code, data, success_statuses=(200, 201)):
+        if status_code in success_statuses:
+            log("admin", request.user.username,
+                f"monitor interface {action_name} {monitor.device_name} {label}",
+                "", request)
+            return Response(data, status=status_code)
+        detail = nfsen._server_detail(status_code, data)
+        log("admin", request.user.username,
+            f"monitor interface {action_name} {monitor.device_name} {label} failed",
+            detail, request)
+        return Response(
+            {"detail": detail, "code": "nfsen_interface_error",
+             "fields": {}, "diagnostic": detail},
+            status=status_code if 400 <= status_code < 600 else 502)
+
+    @staticmethod
+    def _interface_payload(request, fields):
+        data = request.data if isinstance(request.data, dict) else {}
+        return {field: data[field] for field in fields if field in data}
+
+    def interfaces(self, request, pk=None):
+        monitor = self.get_object()
+        status_code, data = nfsen.list_interfaces(monitor)
+        if status_code != 200:
+            detail = nfsen._server_detail(status_code, data)
+            return Response(
+                {"detail": detail, "code": "nfsen_interface_error",
+                 "fields": {}, "diagnostic": detail},
+                status=status_code if 400 <= status_code < 600 else 502)
+        body = dict(data) if isinstance(data, dict) else {"interfaces": data}
+        body.setdefault("interfaces", [])
+        body["monitor"] = {"id": monitor.id, "device_name": monitor.device_name}
+        return Response(body)
+
+    def interface_create(self, request, pk=None):
+        monitor = self.get_object()
+        payload = self._interface_payload(
+            request, ("ifindex", "interface_name", "router_name", "description"))
+        label = (f"{payload.get('interface_name', '')} "
+                 f"ifindex={payload.get('ifindex', '')}").strip()
+        status_code, data = nfsen.create_interface(monitor, payload)
+        return self._interface_proxy(request, monitor, "create", label,
+                                     status_code, data)
+
+    def interface_update(self, request, pk=None, ifindex=None):
+        monitor = self.get_object()
+        payload = self._interface_payload(
+            request, ("interface_name", "description", "new_ifindex",
+                      "new_router_name", "router_name"))
+        changes = ", ".join(f"{k}={v}" for k, v in payload.items())
+        label = f"ifindex={ifindex}" + (f" ({changes})" if changes else "")
+        status_code, data = nfsen.update_interface(monitor, ifindex, payload)
+        return self._interface_proxy(request, monitor, "update", label,
+                                     status_code, data)
+
+    def interface_delete(self, request, pk=None, ifindex=None):
+        monitor = self.get_object()
+        data_in = request.data if isinstance(request.data, dict) else {}
+        router_name = (data_in.get("router_name")
+                       or request.query_params.get("router_name") or None)
+        name = data_in.get("interface_name") or ""
+        label = (f"{name} ifindex={ifindex}").strip()
+        status_code, data = nfsen.delete_interface(monitor, ifindex, router_name)
+        return self._interface_proxy(request, monitor, "delete", label,
+                                     status_code, data)
 
     def destroy(self, request, *args, **kwargs):
         monitor = self.get_object()

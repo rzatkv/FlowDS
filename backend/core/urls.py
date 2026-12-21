@@ -83,6 +83,16 @@ urlpatterns = [
     # Web-service API lives under /api/v1/ too (Bearer API key).
     path("devices/", _device_list),
     path("monitors/", _monitor_list),
+    # Monitor control (staff panel only): interface list/CRUD of one
+    # NfSen server, proxied by the backend so its API key never
+    # reaches the frontend.
+    path("monitors/<int:pk>/interfaces/",
+         views_main.MonitorViewSet.as_view(
+             {"get": "interfaces", "post": "interface_create"})),
+    path("monitors/<int:pk>/interfaces/<int:ifindex>/",
+         views_main.MonitorViewSet.as_view(
+             {"put": "interface_update", "patch": "interface_update",
+              "delete": "interface_delete"})),
     path("customers/", _customer_list),
     path("customers/exists/",
          _dispatch(_not_public, views_public.PublicCustomerExistsView.as_view())),
