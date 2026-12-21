@@ -1063,6 +1063,26 @@ class FlowDSTests(TestCase):
         r = self.client.get("/api/v1/stats/charts/?kind=total&range=30d")
         self.assertEqual(r.data["series"][0]["data"][-1], used)
 
+    def test_charts_total_and_monitor_are_per_day_not_cumulative(self):
+        # Reza 2026-12-21: total/monitor charts added previous days into
+        # each day. Samples are cumulative month totals (100 yesterday,
+        # 250 today); every kind must plot per-day points 100 then 150.
+        from datetime import datetime, time, timedelta
+        from django.utils import timezone
+        service = self.make_service(used_bytes=250)
+        tz = timezone.get_current_timezone()
+        today = timezone.localdate()
+        for day, total in ((today - timedelta(days=1), 100), (today, 250)):
+            sample = TrafficSample.objects.create(
+                service=service, download_bytes=total, total_bytes=total)
+            TrafficSample.objects.filter(pk=sample.pk).update(
+                sampled_at=timezone.make_aware(datetime.combine(day, time(12, 0)), tz))
+        for kind in ("total", "daily", "monitor"):
+            r = self.client.get(f"/api/v1/stats/charts/?kind={kind}&range=7d")
+            self.assertEqual(r.status_code, 200, kind)
+            data = r.data["series"][0]["data"]
+            self.assertEqual(data[-2:], [100, 150], (kind, data))
+
     def test_settings_secrets_write_only(self):
         r = self.client.patch("/api/v1/settings/", {"sms_provider": "ippanel",
                                                     "sms_api_key": "topsecret"}, format="json")

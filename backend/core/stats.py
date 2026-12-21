@@ -176,23 +176,16 @@ def chart_data(kind="total", range_key="30d", monitor=None, customer=None, servi
         return [sum(deltas.get(sid, [0] * len(days))[i] for sid in ids)
                 for i in range(len(days))]
 
-    def cumulative(values):
-        out, running = [], 0
-        for v in values:
-            running += v
-            out.append(running)
-        return out
-
     if kind == "monitor":
         by_monitor = {}
         for s in services:
             by_monitor.setdefault(
                 (s.monitor_id, s.monitor.device_name if s.monitor else ""), []
             ).append(s.id)
-        series = [_series(name, cumulative(total_deltas(ids)))
+        series = [_series(name, total_deltas(ids))  # per-day, never cumulative
                   for (_mid, name), ids in by_monitor.items()]
         return {"labels": labels, "series": series}
     daily = total_deltas(service_ids)
     if kind == "daily":
         return {"labels": labels, "series": [_series("daily", daily)]}
-    return {"labels": labels, "series": [_series("total", cumulative(daily))]}
+    return {"labels": labels, "series": [_series("total", daily)]}  # per-day total
