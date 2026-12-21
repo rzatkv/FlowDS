@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # FlowDS local installer / repair — Debian/Ubuntu + RHEL family (AlmaLinux/Rocky/CentOS/Fedora).
 #
-# Local VPS install: plain HTTP on port 80 only, no certificate handling
-# at all. The panel domain defaults to flowds.dpco.local (override with
-# --domain); point that name at the VPS IP in local DNS or the hosts file.
-# Panel: http://flowds.dpco.local/
+# Local VPS install: HTTPS on port 443 with a self-signed local CA
+# generated on this server (no public CA involved); port 80 redirects to
+# HTTPS. The panel domain defaults to flowds.dpco.local (override with
+# --domain); point that name at the VPS IP in local DNS or the hosts file,
+# and import the printed CA certificate into the Windows trusted roots.
+# Panel: https://flowds.dpco.local/
 #
 # One-line install:
 #   curl -fsSL https://raw.githubusercontent.com/rzatkv/FlowDS/main/installation/install-local.sh | sudo bash
@@ -64,7 +66,7 @@ trap 'die "Installation stopped at line ${LINENO} (exit code $?)."' ERR
 
 usage() {
     cat >&3 <<'EOF'
-FlowDS local installer (plain HTTP on port 80, no certificate)
+FlowDS local installer (HTTPS with self-signed local CA, port 80 redirects)
   --repair              Update/repair: fresh code, dependencies, build, migrate, restart
   --domain <domain>     Local panel domain (default: flowds.dpco.local)
   --admin-user <name>   Initial admin username (default: admin)
@@ -99,7 +101,7 @@ case " ${OS_ID} ${OS_LIKE} " in
 esac
 [ -n "${FAMILY}" ] || die "Unsupported operating system: ${OS_ID}. Only Debian/Ubuntu and the RHEL family."
 say ""
-say "  FlowDS local installer (HTTP, port 80)"
+say "  FlowDS local installer (HTTPS, self-signed local CA)"
 say "  ----------------------------------------"
 say "  Operating system : ${PRETTY_NAME:-$OS_ID}"
 say "  Family           : ${FAMILY}"
@@ -548,7 +550,7 @@ FLOWDS_CELERY_BROKER_URL=redis://:${REDIS_PASS}@127.0.0.1:6379/1
 FLOWDS_CELERY_RESULT_BACKEND=redis://:${REDIS_PASS}@127.0.0.1:6379/2
 FLOWDS_STATIC_ROOT=${STATIC_ROOT}
 FLOWDS_MEDIA_ROOT=${MEDIA_ROOT}
-FLOWDS_COOKIE_SECURE=0
+FLOWDS_COOKIE_SECURE=1
 FLOWDS_HSTS_SECONDS=0
 FLOWDS_TIME_ZONE=${FLOWDS_TZ}
 TZ=${FLOWDS_TZ}
@@ -556,9 +558,9 @@ EOF
     umask 022
 else
     log "Existing config file kept (repair/reinstall does not change secrets)."
-    # Local install serves plain HTTP by IP address: accept any Host and
-    # never mark cookies Secure / send HSTS, or login over HTTP breaks.
-    for kv in "FLOWDS_ALLOWED_HOSTS=${DOMAIN},localhost,127.0.0.1,*" "FLOWDS_DOMAIN=${DOMAIN}" "FLOWDS_COOKIE_SECURE=0" "FLOWDS_HSTS_SECONDS=0"; do
+    # Local install serves HTTPS for the local domain: accept that Host
+    # (IP/localhost fallback included) and mark cookies Secure.
+    for kv in "FLOWDS_ALLOWED_HOSTS=${DOMAIN},localhost,127.0.0.1,*" "FLOWDS_DOMAIN=${DOMAIN}" "FLOWDS_COOKIE_SECURE=1" "FLOWDS_HSTS_SECONDS=0"; do
         key="${kv%%=*}"
         if grep -q "^${key}=" "${ENV_FILE}"; then
             sed -i "s|^${key}=.*|${kv}|" "${ENV_FILE}"
@@ -817,6 +819,63 @@ if [ -d /etc/nginx/sites-available ]; then
 else
     mv /etc/nginx/flowds-site.conf /etc/nginx/conf.d/flowds.conf
 fi
+# Self-signed local CA + server certificate for the local domain.
+# Existing CA/certificate are kept on repair so client trust stays valid;
+# they are only created when missing.
+SSL_DIR="/etc/flowds/ssl"
+CA_CRT="${SSL_DIR}/flowds-local-ca.crt"
+CA_KEY="${SSL_DIR}/flowds-local-ca.key"
+SERVER_CRT="${SSL_DIR}/flowds-server.crt"
+SERVER_KEY="${SSL_DIR}/flowds-server.key"
+mkdir -p "${SSL_DIR}"
+chmod 755 "${SSL_DIR}"
+if [ ! -s "${CA_CRT}" ] || [ ! -s "${CA_KEY}" ]; then
+    log "Generating local CA certificate"
+    openssl req -x509 -newkey rsa:3072 -sha256 -days 3650 -nodes \
+        -keyout "${CA_KEY}" -out "${CA_CRT}" \
+        -subj "/CN=FlowDS Local CA" \
+        -addext "basicConstraints=critical,CA:TRUE" \
+        -addext "keyUsage=critical,keyCertSign,cRLSign"
+fi
+if [ ! -s "${SERVER_CRT}" ] || [ ! -s "${SERVER_KEY}" ]; then
+    log "Generating server certificate for ${DOMAIN}"
+    openssl req -newkey rsa:2048 -sha256 -nodes \
+        -keyout "${SERVER_KEY}" -out "${SSL_DIR}/flowds-server.csr" \
+        -subj "/CN=${DOMAIN}"
+    printf 'subjectAltName=DNS:%s,DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' "${DOMAIN}" \
+        > "${SSL_DIR}/flowds-server.ext"
+    openssl x509 -req -in "${SSL_DIR}/flowds-server.csr" \
+        -CA "${CA_CRT}" -CAkey "${CA_KEY}" -CAcreateserial \
+        -days 3650 -sha256 -out "${SERVER_CRT}" \
+        -extfile "${SSL_DIR}/flowds-server.ext"
+    rm -f "${SSL_DIR}/flowds-server.csr" "${SSL_DIR}/flowds-server.ext" "${SSL_DIR}/flowds-local-ca.srl"
+fi
+chmod 600 "${CA_KEY}" "${SERVER_KEY}"
+chmod 644 "${CA_CRT}" "${SERVER_CRT}"
+# Turn the rendered HTTP site into HTTPS + HTTP redirect. The template
+# itself stays shared with the main installer; only this local copy of
+# the rendered file is adjusted.
+if [ -d /etc/nginx/sites-available ]; then
+    SITE_CONF="/etc/nginx/sites-available/flowds"
+else
+    SITE_CONF="/etc/nginx/conf.d/flowds.conf"
+fi
+sed -i \
+    -e 's|^    listen 80;|    listen 443 ssl;|' \
+    -e 's|^    listen \[::\]:80;|    listen [::]:443 ssl;|' \
+    -e "/^    server_name /a\\    ssl_certificate ${SERVER_CRT};\n    ssl_certificate_key ${SERVER_KEY};\n    ssl_protocols TLSv1.2 TLSv1.3;" \
+    "${SITE_CONF}"
+cat >> "${SITE_CONF}" <<EOF
+
+# Local installer: plain HTTP only redirects to HTTPS.
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ${DOMAIN};
+    server_tokens off;
+    return 301 https://\$host\$request_uri;
+}
+EOF
 if have getenforce && [ "$(getenforce 2>/dev/null)" = "Enforcing" ] && have setsebool; then
     setsebool -P httpd_can_network_connect 1 || true
     log "SELinux: allowed Nginx proxy connections"
@@ -892,12 +951,12 @@ for _ in $(seq 1 20); do
 done
 [ -n "${HEALTH}" ] || die "No health response from the backend: journalctl -u flowds-web -n 50"
 log "Backend health: ${HEALTH}"
-NGINX_HEALTH="$(curl -fsS -H "Host: ${DOMAIN}" "http://127.0.0.1/health/" 2>/dev/null || true)"
+NGINX_HEALTH="$(curl -fsS --cacert "${CA_CRT}" --resolve "${DOMAIN}:443:127.0.0.1" "https://${DOMAIN}/health/" 2>/dev/null || true)"
 [ -n "${NGINX_HEALTH}" ] || die "No health response from Nginx."
 log "Nginx health: ${NGINX_HEALTH}"
 for pwa_path in /manifest.webmanifest /ngsw-worker.js /ngsw.json /icons/icon-192.png /icons/icon-512.png /icons/icon-maskable-512.png /icons/apple-touch-icon.png; do
     [ -s "${WWW_ROOT}${pwa_path}" ] || die "PWA file missing from web root: ${pwa_path}"
-    curl -fsS -o /dev/null -H "Host: ${DOMAIN}" "http://127.0.0.1${pwa_path}" \
+    curl -fsS --cacert "${CA_CRT}" --resolve "${DOMAIN}:443:127.0.0.1" -o /dev/null "https://${DOMAIN}${pwa_path}" \
         || die "PWA file not served by Nginx: ${pwa_path}"
 done
 log "PWA manifest, service worker and icons are served by Nginx."
@@ -907,14 +966,14 @@ log "PWA manifest, service worker and icons are served by Nginx."
 SHELL_HTML="$(cat "${WWW_ROOT}/index.html")"
 for asset in $(printf '%s' "${SHELL_HTML}" | grep -oE '(href|src)="[^"]+\.(css|js)"' | sed -E 's/^(href|src)="//; s/"$//' | sort -u); do
     [ -s "${WWW_ROOT}/${asset}" ] || die "Build asset missing from web root: ${asset}"
-    ASSET_HDRS="$(curl -fsSI -H "Host: ${DOMAIN}" "http://127.0.0.1/${asset}" 2>/dev/null || true)"
+    ASSET_HDRS="$(curl -fsSI --cacert "${CA_CRT}" --resolve "${DOMAIN}:443:127.0.0.1" "https://${DOMAIN}/${asset}" 2>/dev/null || true)"
     case "${asset}" in
         *.css) printf '%s' "${ASSET_HDRS}" | grep -qi '^content-type:.*text/css' || die "CSS asset not served as text/css: ${asset}" ;;
         *.js) printf '%s' "${ASSET_HDRS}" | grep -qiE '^content-type:.*(javascript|ecmascript)' || die "JS asset not served as JavaScript: ${asset}" ;;
     esac
 done
 log "Shell CSS/JS assets are served by Nginx with correct content types."
-SERVER_HDR="$(curl -sI -H "Host: ${DOMAIN}" "http://127.0.0.1/" | grep -i '^server:' || true)"
+SERVER_HDR="$(curl -sI --cacert "${CA_CRT}" --resolve "${DOMAIN}:443:127.0.0.1" "https://${DOMAIN}/" | grep -i '^server:' || true)"
 case "${SERVER_HDR}" in
     *[0-9]*.[0-9]*|*Ubuntu*|*Debian*|*CentOS*|*AlmaLinux*)
         warn "Server header still exposes version/OS: ${SERVER_HDR}" ;;
@@ -926,7 +985,10 @@ SERVER_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 [ -n "${SERVER_IP}" ] || SERVER_IP="<server-IP>"
 say ""
 say "  FlowDS installation completed successfully."
-say "  Panel URL        : http://${DOMAIN}/"
+say "  Panel URL        : https://${DOMAIN}/"
+say "  CA certificate   : ${CA_CRT}"
+say "  Copy that CA file to Windows and import it into"
+say "  Trusted Root Certification Authorities, then the browser trusts the panel."
 say "  Point ${DOMAIN} to ${SERVER_IP} in local DNS or the hosts file."
 if [ "${ADMIN_CREATED}" -eq 1 ]; then
     say "  Admin username   : ${ADMIN_USER}"
@@ -939,7 +1001,7 @@ case "${CLOCK_SYNCED}" in
     *) CLOCK_STATE="NTP enabled, sync pending" ;;
 esac
 say "  Time zone        : ${FLOWDS_TZ} (server, database and panel; ${CLOCK_STATE})"
-say "  Firewall         : open port 80 (ufw allow 80/tcp or firewall-cmd --add-service=http --permanent)."
+say "  Firewall         : open ports 80 and 443 (ufw allow 80,443/tcp or firewall-cmd --add-service=http --add-service=https --permanent)."
 say "  Update / repair  : curl -fsSL https://raw.githubusercontent.com/rzatkv/FlowDS/main/installation/install-local.sh -o /tmp/flowds-install-local.sh && sudo bash /tmp/flowds-install-local.sh --repair"
 [ "${REPAIR}" -eq 1 ] && say "  Repair mode: database, settings and uploads were kept."
 say ""
