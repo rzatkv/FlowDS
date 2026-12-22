@@ -1,8 +1,13 @@
 """SSH access to Cisco devices (paramiko). Line-by-line shell execution."""
 import re
 import time
+from hashlib import sha1
 
 import paramiko
+from cryptography.hazmat.primitives import hashes
+from paramiko.kex_gex import KexGexSHA256
+from paramiko.kex_group14 import KexGroup14SHA256
+from paramiko.rsakey import RSAKey
 
 from .crypto import decrypt
 
@@ -139,12 +144,70 @@ def parse_show_version(output):
     return {"hostname": hostname, "model": model, "os_version": version}
 
 
+class _KexGroup14SHA1(KexGroup14SHA256):
+    """diffie-hellman-group14-sha1: same RFC 3526 group as the SHA256
+    variant, SHA1 exchange hash (RFC 4253). Paramiko 5 removed it, but
+    old IOS (e.g. 7606 on 15.5(3)S) offers nothing newer."""
+
+    name = "diffie-hellman-group14-sha1"
+    hash_algo = sha1
+
+
+class _KexGroup1SHA1(KexGroup14SHA256):
+    """diffie-hellman-group1-sha1: RFC 2409 1024-bit group, SHA1 hash."""
+
+    # RFC 2409 section 6.2 prime (1024-bit Oakley group 2).
+    P = 0xFFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74020BBEA63B139B22514A08798E3404DDEF9519B3CD3A431B302B0A6DF25F14374FE1356D6D51C245E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7EDEE386BFB5A899FA5AE9F24117C4B1FE649286651ECE65381FFFFFFFFFFFFFFFF  # noqa
+    name = "diffie-hellman-group1-sha1"
+    hash_algo = sha1
+
+
+class _KexGexSHA1(KexGexSHA256):
+    """diffie-hellman-group-exchange-sha1 (RFC 4419 with SHA1)."""
+
+    name = "diffie-hellman-group-exchange-sha1"
+    hash_algo = sha1
+    # Old IOS may only offer smaller groups than the SHA256 default floor.
+    min_bits = 1024
+
+
+class _LegacyRSAKey(RSAKey):
+    """RSA host key that also verifies the legacy ssh-rsa (SHA1)
+    signature old IOS sends; rsa-sha2 stays available and preferred."""
+
+    HASHES = {**RSAKey.HASHES, "ssh-rsa": hashes.SHA1}
+
+
+class _DeviceTransport(paramiko.Transport):
+    """Paramiko transport with the legacy algorithms old Cisco IOS
+    needs appended AFTER every modern one, so a device that offers
+    modern algorithms always negotiates those; SHA1 is only ever
+    agreed when the peer offers nothing else (the exchange hash is
+    host-key signed, so a peer cannot be silently downgraded).
+    Ciphers (aes-ctr/cbc) and MACs (hmac-sha1) paramiko still ships."""
+
+    _preferred_kex = paramiko.Transport._preferred_kex + (
+        "diffie-hellman-group14-sha1",
+        "diffie-hellman-group-exchange-sha1",
+        "diffie-hellman-group1-sha1",
+    )
+    _preferred_keys = paramiko.Transport._preferred_keys + ("ssh-rsa",)
+    _kex_info = {
+        **paramiko.Transport._kex_info,
+        "diffie-hellman-group14-sha1": _KexGroup14SHA1,
+        "diffie-hellman-group-exchange-sha1": _KexGexSHA1,
+        "diffie-hellman-group1-sha1": _KexGroup1SHA1,
+    }
+    _key_info = {**paramiko.Transport._key_info, "ssh-rsa": _LegacyRSAKey}
+
+
 def _connect(device, timeout=15):
     client = paramiko.SSHClient()
     client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     client.connect(hostname=device.ip, port=device.ssh_port or 22, username=device.username,
                    password=decrypt(device.password_enc), timeout=timeout,
-                   look_for_keys=False, allow_agent=False)
+                   look_for_keys=False, allow_agent=False,
+                   transport_factory=_DeviceTransport)
     return client
 
 

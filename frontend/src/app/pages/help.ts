@@ -58,11 +58,13 @@ const SECTIONS: HelpSection[] = [
       'در صفحه دستگاه‌ها فقط نام، مدل، آی‌پی و هاست‌نیم دیده می‌شود. افزودن با پاپ‌آپ: نام دستگاه، آی‌پی، پورت SSH، نام کاربری و رمز عبور.',
       'بلافاصله بعد از ذخیره، تست اتصال انجام می‌شود و در صورت موفقیت دستور show version اجرا و نسخه سیستم‌عامل روتر سیسکو، مدل و هاست‌نیم ذخیره می‌شود.',
       'عملیات هر دستگاه: مدیریت دستگاه، تست اتصال (با تأیید شما در پاپ‌آپ)، ویرایش اطلاعات اتصال و حذف با وارد کردن دوباره نام دستگاه. جستجو و فیلتر در بالای جدول است.',
+      'روترهای قدیمی سیسکو که فقط الگوریتم‌های قدیمی SSH (SHA1 و ssh-rsa) دارند هم وصل می‌شوند؛ الگوریتم‌های جدید همیشه اول پیشنهاد می‌شوند و قدیمی فقط وقتی دستگاه هیچ الگوریتم جدیدی نداشته باشد استفاده می‌شود.',
     ],
     linesEn: [
       'The devices page shows only name, model, IP and hostname. Adding uses a popup: device name, IP, SSH port, username and password.',
       'Right after saving, a connection test runs; on success the show version command is executed and the Cisco router OS version, model and hostname are stored.',
       'Per-device actions: manage device, test connection (with your confirmation in a popup), edit connection details, and delete by retyping the device name. Search and filters sit above the table.',
+      'Older Cisco routers that only offer legacy SSH algorithms (SHA1 and ssh-rsa) connect too; modern algorithms are always offered first and legacy ones are used only when the device has no modern algorithm.',
     ],
   },
   {

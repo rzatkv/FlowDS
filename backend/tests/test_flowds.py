@@ -248,6 +248,40 @@ class FlowDSTests(TestCase):
         self.assertEqual(result["model"], "Nexus9000 C9300v")
         self.assertIn("show hostname", sent)
 
+    def test_legacy_ssh_algorithms_appended_after_modern(self):
+        # Old IOS (7606 on 15.5(3)S) offers only SHA1 kex + ssh-rsa;
+        # paramiko 5 removed both. They must be offered again, but only
+        # after every modern algorithm so new devices never downgrade.
+        import paramiko
+        transport = sshutil._DeviceTransport
+        modern_kex = paramiko.Transport._preferred_kex
+        self.assertEqual(transport._preferred_kex[:len(modern_kex)], modern_kex)
+        self.assertEqual(transport._preferred_kex[len(modern_kex):], (
+            "diffie-hellman-group14-sha1",
+            "diffie-hellman-group-exchange-sha1",
+            "diffie-hellman-group1-sha1"))
+        self.assertEqual(transport._preferred_keys[-1], "ssh-rsa")
+        self.assertIn("rsa-sha2-512", transport._preferred_keys[:-1])
+        for name in transport._preferred_kex[len(modern_kex):]:
+            self.assertIs(transport._kex_info[name].hash_algo, hashlib.sha1)
+        self.assertEqual(sshutil._KexGroup14SHA1.P.bit_length(), 2048)
+        self.assertEqual(sshutil._KexGroup1SHA1.P.bit_length(), 1024)
+        # ssh-rsa host-key signature verifies; a tampered one does not.
+        from paramiko.message import Message
+        key = sshutil._LegacyRSAKey(
+            key=sshutil._LegacyRSAKey.generate(2048).key)
+        sig = key.sign_ssh_data(b"exchange-hash", "ssh-rsa")
+        public = sshutil._LegacyRSAKey(msg=Message(key.asbytes()))
+        self.assertTrue(public.verify_ssh_sig(
+            b"exchange-hash", Message(sig.asbytes())))
+        self.assertFalse(public.verify_ssh_sig(
+            b"tampered-hash", Message(sig.asbytes())))
+        # _connect really uses the legacy-capable transport.
+        with patch("core.sshutil.paramiko.SSHClient") as client_cls:
+            sshutil._connect(self.device)
+        kwargs = client_cls.return_value.connect.call_args.kwargs
+        self.assertIs(kwargs["transport_factory"], sshutil._DeviceTransport)
+
     def test_shell_execution_enters_config_mode(self):
         # Fake Cisco: interface commands are invalid outside config mode.
         # Login sends the NX-OS copyright banner first: it must not land
