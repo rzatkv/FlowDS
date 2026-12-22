@@ -542,13 +542,13 @@ class ServiceSerializer(serializers.ModelSerializer):
         return value
 
     def validate_ip_addresses(self, value):
-        # Rendered verbatim into `ip address ...` on the device: only real
-        # IPs/CIDRs may pass, never free text (command injection).
+        # Rendered into `ip address <ip> <netmask>` on the device: only real
+        # CIDRs may pass, never free text (command injection).
         try:
             ips = parse_ip_addresses(value)
         except ValueError as exc:
             raise serializers.ValidationError(
-                f"آدرس‌های IP باید IP یا CIDR معتبر و با کاما جدا شده باشند؛ ورودی نامعتبر: {exc}") from None
+                f"آدرس‌های IP باید با پیشوند CIDR و با کاما جدا شده باشند (مثل 172.16.1.29/30)؛ ورودی نامعتبر: {exc}") from None
         return ", ".join(ips)
 
     def validate_service_code(self, value):

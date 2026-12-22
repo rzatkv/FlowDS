@@ -170,9 +170,23 @@ class FlowDSTests(TestCase):
                                       service=service)[0], "interface Port-channel2.1351")
         self.assertEqual(render_shell("interface %interfacemode% %interfacename%\nexit",
                                       service=service)[0], "interface Port-channel2.1351")
-        self.assertEqual(lines[1], "ip address 192.168.1.1/24")
-        self.assertEqual(lines[2], "ip address 192.168.2.1/24 secondary")
+        self.assertEqual(lines[1], "ip address 192.168.1.1 255.255.255.0")
+        self.assertEqual(lines[2], "ip address 192.168.2.1 255.255.255.0 secondary")
         self.assertEqual(lines[3], "description srv-1")
+        # IOS has no CIDR form for ip address: the service CIDR must render
+        # as address + dotted netmask (7606 example), never 172.16.1.29/30.
+        service.ip_addresses = "172.16.1.29/30, 172.31.20.25/29"
+        lines = render_shell("interface %interface_name%\nip address %ipaddress%",
+                             service=service)
+        self.assertEqual(lines[1:], ["ip address 172.16.1.29 255.255.255.252",
+                                     "ip address 172.31.20.25 255.255.255.248 secondary"])
+        # Bare IP (no prefix), subnet and broadcast addresses never reach
+        # the device: rendering raises before any command is sent.
+        for bad in ("172.16.1.29", "172.16.1.28/30", "172.16.1.31/30"):
+            service.ip_addresses = bad
+            with self.assertRaises(ValueError):
+                render_shell("interface %interface_name%\nip address %ipaddress%",
+                             service=service)
 
     def test_all_variables_render(self):
         from core.sms import render_template
@@ -184,8 +198,8 @@ class FlowDSTests(TestCase):
             service=service)
         self.assertEqual(lines, ["interface Port-channel2.1351", "description srv-1",
                                  "service-policy output 100m", "encapsulation dot1Q 1351",
-                                 "ip address 192.168.1.1/24",
-                                 "ip address 192.168.2.1/24 secondary"])
+                                 "ip address 192.168.1.1 255.255.255.0",
+                                 "ip address 192.168.2.1 255.255.255.0 secondary"])
         text = render_template("سلام %clientname%، سرور %servername% به %percentage% درصد رسید",
                                {"servername": "srv-1", "percentage": 80.0,
                                 "clientname": "رضا کریمی"})
@@ -193,8 +207,8 @@ class FlowDSTests(TestCase):
         self.assertNotIn("%", text)
         # Bare %ipaddress% still gets the ip address command on every IP.
         bare = render_shell("interface %interface_name%\n%ipaddress%", service=service)
-        self.assertEqual(bare[1:], ["ip address 192.168.1.1/24",
-                                    "ip address 192.168.2.1/24 secondary"])
+        self.assertEqual(bare[1:], ["ip address 192.168.1.1 255.255.255.0",
+                                    "ip address 192.168.2.1 255.255.255.0 secondary"])
 
     def test_show_version_parse(self):
         parsed = parse_show_version(SHOW_VERSION)

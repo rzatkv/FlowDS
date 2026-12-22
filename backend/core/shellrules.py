@@ -88,23 +88,45 @@ def terminal_blocked(command):
 
 
 def parse_ip_addresses(value):
-    """Validate a service IP list: IPs or CIDRs separated by comma, semicolon or newline.
+    """Validate a service IP list: CIDRs separated by comma, semicolon or newline.
 
-    Returns the normalized list (as entered, whitespace trimmed). Raises
-    ValueError on anything else — in particular CR/LF or extra words,
-    which would otherwise be rendered verbatim into a Cisco command
-    (`ip address <value>`) and inject arbitrary device commands.
+    Every entry must carry its prefix (e.g. 172.16.1.29/30): IOS has no
+    CIDR form for `ip address` and needs the dotted netmask, so a bare IP
+    without a prefix cannot be rendered safely and is rejected here —
+    before anything is sent to the device. Returns the normalized list
+    (as entered, whitespace trimmed). Raises ValueError on anything else,
+    in particular CR/LF or extra words, which would otherwise be rendered
+    into a Cisco command and inject arbitrary device commands.
     """
     ips = []
     for part in re.split(r"[,;\r\n]+", value or ""):
         part = part.strip()
         if not part:
             continue
-        if any(c.isspace() for c in part):
-            raise ValueError(f"invalid IP address: {part!r}")
-        ipaddress.ip_interface(part)  # accepts 1.2.3.4, 1.2.3.4/24, IPv6/CIDR
+        if any(c.isspace() for c in part) or "/" not in part:
+            raise ValueError(f"invalid IP address (CIDR prefix required): {part!r}")
+        iface = ipaddress.ip_interface(part)
+        if iface.version == 4 and iface.network.prefixlen < 31:
+            # IOS rejects the subnet and broadcast addresses as interface IPs.
+            if iface.ip == iface.network.network_address:
+                raise ValueError(f"network address cannot be an interface IP: {part!r}")
+            if iface.ip == iface.network.broadcast_address:
+                raise ValueError(f"broadcast address cannot be an interface IP: {part!r}")
         ips.append(part)
     return ips
+
+
+def _render_ip_value(part):
+    """One service CIDR as IOS accepts it on an interface.
+
+    IPv4: `172.16.1.29/30` -> ("ip address", "172.16.1.29 255.255.255.252")
+    — IOS rejects the CIDR form (`ip address 172.16.1.29/30` is invalid).
+    IPv6 keeps its prefix: ("ipv6 address", "2001:db8::1/64").
+    """
+    iface = ipaddress.ip_interface(part)
+    if iface.version == 6:
+        return "ipv6 address", f"{iface.ip}/{iface.network.prefixlen}"
+    return "ip address", f"{iface.ip} {iface.network.netmask}"
 
 
 def _clean_value(value):
@@ -152,14 +174,31 @@ def render_shell(body, service=None, device=None):
                 out.append(line.replace("%ipaddress%", "").strip())
             else:
                 for idx, ip in enumerate(ips):
+                    command, ip_value = _render_ip_value(ip)
                     rendered = line
                     for k, v in values.items():
                         rendered = rendered.replace(k, v)
-                    rendered = rendered.replace("%ipaddress%", ip).strip()
-                    # Every IP line must carry the ip address command.
-                    if not rendered.lower().startswith("ip address "):
-                        rendered = "ip address " + rendered
-                    if idx > 0:
+                    # A template that already carries its own dotted mask
+                    # after the variable (`ip address %ipaddress%
+                    # 255.255.255.252`) gets the bare address only, so the
+                    # mask is never duplicated.
+                    if re.search(r"%ipaddress%\s+\d+\.\d+\.\d+\.\d+", rendered):
+                        ip_value = str(ipaddress.ip_interface(ip).ip)
+                    rendered = rendered.replace("%ipaddress%", ip_value).strip()
+                    # Every IP line must carry the address command matching
+                    # the address family, whatever the template wrote.
+                    low = rendered.lower()
+                    if low.startswith("ip address "):
+                        rendered = command + rendered[len("ip address"):]
+                    elif low.startswith("ipv6 address "):
+                        rendered = command + rendered[len("ipv6 address"):]
+                    else:
+                        rendered = command + " " + rendered
+                    # First IPv4 is primary, the rest secondary; IPv6 has
+                    # no secondary keyword. A template-written secondary
+                    # is normalized, never duplicated.
+                    rendered = re.sub(r"\s+secondary\s*$", "", rendered, flags=re.I)
+                    if idx > 0 and command == "ip address":
                         rendered = rendered.rstrip() + " secondary"
                     out.append(rendered)
             continue
