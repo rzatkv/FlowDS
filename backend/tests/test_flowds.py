@@ -806,6 +806,78 @@ class FlowDSTests(TestCase):
         service.refresh_from_db()
         self.assertEqual(service.extra_traffic_bytes, 250)
 
+    def test_add_traffic_idempotency_key(self):
+        service = self.make_service()
+        other = self.make_service(service_code="S2", server_name="srv-2")
+        raw = self._api_key(["services.add_traffic"])
+        auth = {"HTTP_AUTHORIZATION": f"Bearer {raw}"}
+        url = f"/api/v1/services/{service.service_code}/add-traffic/"
+        payload = {"gb": 10, "idempotency_key": "whmcs-addon-1480"}
+        r1 = APIClient().post(url, payload, format="json", **auth)
+        self.assertEqual(r1.status_code, 201, r1.data)
+        self.assertEqual(r1.data["idempotency_key"], "whmcs-addon-1480")
+        # Timeout retry with the same key: same purchase, no second add.
+        r2 = APIClient().post(url, payload, format="json", **auth)
+        self.assertEqual(r2.status_code, 200, r2.data)
+        self.assertEqual(r2.data["id"], r1.data["id"])
+        service.refresh_from_db()
+        self.assertEqual(service.extra_traffic_bytes, 10 * 1024 ** 3)
+        self.assertEqual(TrafficPurchase.objects.count(), 1)
+        # A different key is a genuinely new purchase.
+        r3 = APIClient().post(url, {"gb": 10, "idempotency_key": "whmcs-addon-1481"},
+                              format="json", **auth)
+        self.assertEqual(r3.status_code, 201, r3.data)
+        service.refresh_from_db()
+        self.assertEqual(service.extra_traffic_bytes, 20 * 1024 ** 3)
+        # Same key, different amount -> 409, nothing changes.
+        r4 = APIClient().post(url, {"gb": 5, "idempotency_key": "whmcs-addon-1480"},
+                              format="json", **auth)
+        self.assertEqual(r4.status_code, 409, r4.data)
+        self.assertEqual(r4.data["code"], "idempotency_conflict")
+        # Same key, different service -> 409, nothing changes.
+        r5 = APIClient().post(f"/api/v1/services/{other.service_code}/add-traffic/",
+                              payload, format="json", **auth)
+        self.assertEqual(r5.status_code, 409, r5.data)
+        service.refresh_from_db(); other.refresh_from_db()
+        self.assertEqual(service.extra_traffic_bytes, 20 * 1024 ** 3)
+        self.assertEqual(other.extra_traffic_bytes, 0)
+        # Header key works and dedupes against itself.
+        hdr = dict(auth, HTTP_IDEMPOTENCY_KEY="whmcs-addon-2000")
+        r6 = APIClient().post(url, {"bytes": 100}, format="json", **hdr)
+        r7 = APIClient().post(url, {"bytes": 100}, format="json", **hdr)
+        self.assertEqual((r6.status_code, r7.status_code), (201, 200))
+        self.assertEqual(r6.data["id"], r7.data["id"])
+        # Body and header keys that differ -> 400.
+        r8 = APIClient().post(url, {"bytes": 100, "idempotency_key": "other-key"},
+                              format="json", **hdr)
+        self.assertEqual(r8.status_code, 400, r8.data)
+        self.assertEqual(r8.data["code"], "idempotency_key_invalid")
+        # Invalid keys -> 400, nothing added.
+        for bad in ("", "has space", "کلید", "x" * 129, 123):
+            r = APIClient().post(url, {"bytes": 100, "idempotency_key": bad},
+                                 format="json", **auth)
+            self.assertEqual(r.status_code, 400, (bad, r.data))
+            self.assertEqual(r.data["code"], "idempotency_key_invalid")
+        service.refresh_from_db()
+        self.assertEqual(service.extra_traffic_bytes, 20 * 1024 ** 3 + 100)
+        # No key: legacy behaviour, every call adds.
+        for _ in range(2):
+            r = APIClient().post(url, {"bytes": 50}, format="json", **auth)
+            self.assertEqual(r.status_code, 201, r.data)
+            self.assertIsNone(r.data["idempotency_key"])
+        service.refresh_from_db()
+        self.assertEqual(service.extra_traffic_bytes, 20 * 1024 ** 3 + 200)
+        # Staff endpoint honours the key too.
+        staff_url = f"/api/v1/services/{service.id}/add-traffic/"
+        r9 = self.client.post(staff_url, {"bytes": 70, "idempotency_key": "panel-1"},
+                              format="json")
+        r10 = self.client.post(staff_url, {"bytes": 70, "idempotency_key": "panel-1"},
+                               format="json")
+        self.assertEqual((r9.status_code, r10.status_code), (201, 200))
+        self.assertEqual(r9.data["id"], r10.data["id"])
+        service.refresh_from_db()
+        self.assertEqual(service.extra_traffic_bytes, 20 * 1024 ** 3 + 270)
+
     def test_manual_reset_is_panel_only(self):
         # Manual reset has no web-service method: an API key gets 404 and
         # the docs/Postman payloads never list a reset-traffic endpoint.

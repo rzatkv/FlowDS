@@ -252,6 +252,9 @@ class TrafficPurchase(models.Model):
     note = models.CharField(max_length=512, blank=True)
     added_by = models.CharField(max_length=255, blank=True)
     source = models.CharField(max_length=16, choices=[("admin", "admin"), ("api", "api")], default="admin")
+    # Stable client key for retry-safe add-traffic; NULL = legacy no-key call
+    # (unique index still allows many NULLs on MySQL/SQLite).
+    idempotency_key = models.CharField(max_length=128, null=True, blank=True, unique=True)
     created_at = models.DateTimeField(auto_now_add=True)
     applied_at = models.DateTimeField(null=True, blank=True)
 

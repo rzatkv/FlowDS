@@ -91,6 +91,12 @@ remaining are always reported separately (`used_bytes`/`used_display` and
 - Public add-traffic: `gb` may be decimal; `bytes` must be a positive
   integer and decimal `bytes` are rejected (`traffic_amount_invalid`).
   If both gb and bytes are sent together, no error is returned for sending both: gb wins and bytes is ignored entirely and is never validated, even if bytes is decimal or otherwise invalid.
+  Retry-safe: send a stable `idempotency_key` (body or `Idempotency-Key`
+  header, 1-128 chars of `[A-Za-z0-9._:-]`); the same key + service +
+  amount returns the original purchase with 200 and adds nothing, the same
+  key with a different service/amount returns 409 `idempotency_conflict`,
+  an invalid key 400 `idempotency_key_invalid`. No key = legacy behaviour.
+  The staff add-traffic endpoint honours the same key.
 - Public charts and purchases: the `service` (service code) and `customer`
   (customer code) filters combine with AND and neither takes priority;
   an unknown service or customer code returns an empty result.

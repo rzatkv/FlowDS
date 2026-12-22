@@ -18,6 +18,8 @@ from .serializers import (CustomerSerializer, ExecutionSerializer,
                           ServiceSerializer, TrafficPurchaseSerializer)
 from .stats import chart_data
 from .throttling import PublicApiRateThrottle
+from .traffic_apply import (ServiceBlockedError, apply_add_traffic,
+                            parse_idempotency_key)
 from .tasks import jalali_month_start
 from .units import bytes_to_gb, display as traffic_display, parse_traffic_amount
 
@@ -271,16 +273,24 @@ class PublicAddTrafficView(PublicView):
         amount, error_field = parse_traffic_amount(request.data)
         if error_field:
             return error_response(request, "traffic_amount_invalid", 400, field=error_field)
-        if service.status in ("blocked", "ended", "deleted"):
+        key, key_invalid = parse_idempotency_key(request)
+        if key_invalid:
+            return error_response(request, "idempotency_key_invalid", 400,
+                                  field="idempotency_key")
+        try:
+            purchase, created, conflict = apply_add_traffic(
+                service, amount, note=str(request.data.get("note", "")),
+                added_by=request.api_key.name, source="api",
+                idempotency_key=key)
+        except ServiceBlockedError:
             return error_response(request, "service_blocked", 400)
-        purchase = TrafficPurchase.objects.create(
-            service=service, customer=service.customer, bytes=amount,
-            note=str(request.data.get("note", "")), added_by=request.api_key.name,
-            source="api", applied_at=timezone.now())
-        service.extra_traffic_bytes += amount
-        service.save(update_fields=["extra_traffic_bytes", "updated_at"])
+        if conflict:
+            return error_response(request, "idempotency_conflict", 409,
+                                  field="idempotency_key")
+        service.refresh_from_db()
         restore_service(service)
-        return Response(TrafficPurchaseSerializer(purchase).data, status=status.HTTP_201_CREATED)
+        return Response(TrafficPurchaseSerializer(purchase).data,
+                        status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
 
 
 class PublicChartsView(PublicView):

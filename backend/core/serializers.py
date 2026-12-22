@@ -600,7 +600,8 @@ class TrafficPurchaseSerializer(serializers.ModelSerializer):
     class Meta:
         model = TrafficPurchase
         fields = ["id", "service", "service_code", "server_name", "customer", "bytes", "gb",
-                  "display", "note", "added_by", "source", "created_at", "applied_at"]
+                  "display", "note", "added_by", "source", "idempotency_key",
+                  "created_at", "applied_at"]
 
     def get_gb(self, obj):
         return bytes_to_gb(obj.bytes)

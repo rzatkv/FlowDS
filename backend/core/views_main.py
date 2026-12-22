@@ -34,6 +34,8 @@ from .periods import SnapshotUnavailable, end_service, manual_reset, renew_servi
 from .shellrules import terminal_blocked, validate_shell
 from .stats import chart_data, stats_cards
 from .tasks import collect_monitor, jalali_month_start
+from .traffic_apply import (ServiceBlockedError, apply_add_traffic,
+                            parse_idempotency_key)
 from .calendar_fa import format_report_date
 from .units import format_traffic, parse_traffic_amount
 
@@ -557,17 +559,26 @@ class ServiceViewSet(BaseViewSet):
         amount, error_field = parse_traffic_amount(request.data)
         if error_field:
             return error_response(request, "traffic_amount_invalid", 400, field=error_field)
-        if service.status in ("blocked", "ended", "deleted"):
+        key, key_invalid = parse_idempotency_key(request)
+        if key_invalid:
+            return error_response(request, "idempotency_key_invalid", 400,
+                                  field="idempotency_key")
+        try:
+            purchase, created, conflict = apply_add_traffic(
+                service, amount, note=str(request.data.get("note", "")),
+                added_by=request.user.username, source="admin",
+                idempotency_key=key)
+        except ServiceBlockedError:
             return error_response(request, "service_blocked", 400)
-        purchase = TrafficPurchase.objects.create(
-            service=service, customer=service.customer, bytes=amount,
-            note=str(request.data.get("note", "")), added_by=request.user.username,
-            source="admin", applied_at=timezone.now())
-        service.extra_traffic_bytes += amount
-        service.save(update_fields=["extra_traffic_bytes", "updated_at"])
+        if conflict:
+            return error_response(request, "idempotency_conflict", 409,
+                                  field="idempotency_key")
+        service.refresh_from_db()
         restore_service(service)
-        log("admin", request.user.username, f"add traffic {service.server_name}", str(amount), request)
-        return Response(TrafficPurchaseSerializer(purchase).data, status=status.HTTP_201_CREATED)
+        if created:
+            log("admin", request.user.username, f"add traffic {service.server_name}", str(amount), request)
+        return Response(TrafficPurchaseSerializer(purchase).data,
+                        status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
 
     def destroy(self, request, *args, **kwargs):
         service = self.get_object()

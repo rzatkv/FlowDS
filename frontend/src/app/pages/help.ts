@@ -254,13 +254,13 @@ const SECTIONS: HelpSection[] = [
     titleFa: 'نکته‌های مهم', titleEn: 'Important notes',
     linesFa: [
       'حذف‌ها همیشه با وارد کردن دوباره نام یا شناسه تأیید می‌شوند تا حذف اشتباهی رخ ندهد.',
-      'حجم ترافیک در وب‌سرویس بر حسب GiB است و هر فراخوانی افزودن ترافیک یک خرید جدید ثبت می‌کند؛ محاسبه و ذخیره داخلی با بایت خام و بدون گرد کردن انجام می‌شود.',
+      'حجم ترافیک در وب‌سرویس بر حسب GiB است و هر فراخوانی افزودن ترافیک بدون کلید یکتایی یک خرید جدید ثبت می‌کند؛ با فرستادن idempotency_key ثابت، تکرار همان درخواست خرید قبلی را با وضعیت 200 برمی‌گرداند و چیزی اضافه نمی‌کند تا درخواست تایم‌اوت‌خورده را بتوان امن دوباره فرستاد و استفاده از همان کلید برای سرویس یا مقدار دیگر خطای 409 idempotency_conflict می‌دهد. محاسبه و ذخیره داخلی با بایت خام و بدون گرد کردن انجام می‌شود.',
       'اگر تست اتصال دستگاه یا پایشگر ناموفق بود، خطا همان‌جا نمایش داده می‌شود و ورودی مقصر مشخص است؛ اطلاعات را اصلاح و دوباره تلاش کنید.',
       'توکن وب‌سرویس و رمزهای دستگاه و پایشگر را مثل رمز عبور نگه دارید؛ آن‌ها در لاگ‌ها ثبت نمی‌شوند.',
     ],
     linesEn: [
       'Deletions always require retyping the name or code, so nothing is deleted by mistake.',
-      'Traffic volume in the web service is in GiB, and every add-traffic call records a new purchase; internal calculation and storage use exact raw bytes with no rounding.',
+      'Traffic volume in the web service is in GiB, and every add-traffic call without an idempotency key records a new purchase; sending a stable idempotency_key makes a repeated request return the original purchase with status 200 and add nothing, so a timed-out request can be retried safely, and reusing the key for a different service or amount returns 409 idempotency_conflict. Internal calculation and storage use exact raw bytes with no rounding.',
       'If a device or monitor connection test fails, the error is shown in place and the faulty field is marked; fix the details and try again.',
       'Treat the web-service token and device and monitor passwords like passwords; they are never written to logs.',
     ],
