@@ -1,6 +1,6 @@
 """Celery tasks: monitor collection, Jalali monthly reset, alert evaluation."""
 import logging
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 
 from celery import shared_task
 from django.core.cache import cache
@@ -12,7 +12,8 @@ from . import nfsen
 from .common import _shell_ok, enforce_traffic_limit, log, run_shell_execution
 from .models import AlertFiring, Monitor, Service, SystemSettings, TrafficAlert, TrafficSample
 from .monitor_health import evaluate_health, mark_degraded, mark_recovered
-from .periods import NO_COLLECT_STATUSES, anchor_date, jalali_month_start, process_service_periods
+from .periods import (NO_COLLECT_STATUSES, anchor_date, jalali_month_start,
+                      process_service_periods, reset_traffic)
 from .sms import render_template, send_sms
 
 logger = logging.getLogger(__name__)
@@ -105,29 +106,47 @@ def collect_monitor(monitor, claimed_at=None):
                 total = int(item.get("total_bytes") or upload + download)
                 cumulative = {"download": download, "upload": upload,
                               "both": total}[service.traffic_calc]
-                baseline = service.baseline_bytes
                 if service.reset_mode == "jalali_monthly" and \
-                        service.period_start != start_date:
-                    baseline = 0  # new Jalali month: anchor date moved itself
-                if service.period_start == start_date and \
-                        cumulative < service.last_cumulative_bytes:
-                    # Cumulative counter went backwards inside the same
-                    # anchor window: NfSen files are missing. Keep the
-                    # last good reading instead of counting a drop/zero.
+                        service.period_start and \
+                        service.period_start < start_date:
+                    # New Jalali month reached collect before the period
+                    # tick: archive + reset first (never silently drop
+                    # the previous period), then count the new month.
+                    month_anchor = timezone.make_aware(
+                        datetime.combine(start_date, time.min),
+                        timezone.get_current_timezone())
+                    reset_traffic(service, month_anchor, baseline=0,
+                                  reason="jalali_monthly")
+                # Consumption ACCUMULATES in the FlowDS DB: each collect
+                # adds only the delta since the last raw cumulative.
+                # The period total is never recomputed from NfSen raw
+                # files, so deleted/gap files can never decrease the
+                # counter — a backwards raw reading adds zero, flags
+                # degraded, and rebases the raw marker so genuinely
+                # new traffic after the deletion still counts.
+                raw_marker = service.last_cumulative_bytes
+                if raw_marker == 0 and service.used_bytes == 0 and \
+                        service.baseline_bytes:
+                    # First collect after a pre-accumulation reset whose
+                    # baseline snapshot was never mirrored to the marker.
+                    raw_marker = service.baseline_bytes
+                delta = cumulative - raw_marker
+                if delta < 0:
                     problems.append(
-                        f"خوانش سرویس {service.server_name} از NfSen عقب‌گرد "
-                        "داشت و خوانش قبلی نگه داشته شد")
-                    continue
+                        f"خوانش خام سرویس {service.server_name} از NfSen "
+                        "عقب‌گرد داشت (فایل داده حذف شده یا گپ است)؛ "
+                        "مصرف ثبت‌شده نگه داشته شد")
+                    delta = 0
                 updated += 1
+                service.used_bytes += delta
                 service.last_cumulative_bytes = cumulative
-                service.used_bytes = max(cumulative - baseline, 0)
-                service.baseline_bytes = baseline
                 service.period_start = start_date
-                service.save(update_fields=["used_bytes", "baseline_bytes",
+                service.save(update_fields=["used_bytes",
                                             "last_cumulative_bytes",
                                             "period_start", "updated_at"])
                 TrafficSample.objects.create(service=service, upload_bytes=upload,
-                                             download_bytes=download, total_bytes=total)
+                                             download_bytes=download, total_bytes=total,
+                                             used_bytes=service.used_bytes)
         if services and updated == 0:
             reason = "؛ ".join(problems) or "جمع‌آوری از سرور NfSen نتیجه‌ای نداشت"
             mark_degraded(monitor, reason, health=health)

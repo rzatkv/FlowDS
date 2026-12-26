@@ -383,6 +383,20 @@ function handle(method: string, path: string, params: URLSearchParams, body: Rec
   // Customer-exists check (customers.read): exactly one lookup parameter,
   // minimal fields only — email and phone are never returned.
   if (method === 'GET' && seg === 'customers/exists') return customerExists(params);
+  const archivesMatch = /^services\/(\d+)\/period-archives$/.exec(seg);
+  if (method === 'GET' && archivesMatch) {
+    const gib = 1024 ** 3;
+    return { results: [
+      { id: 2, period_started_at: daysAgo(31), period_ended_at: daysAgo(1),
+        monthly_traffic_bytes: 40 * gib, extra_traffic_bytes: 10 * gib,
+        total_bytes: 50 * gib, used_bytes: Math.round(31.4 * gib),
+        has_gap: true, gap_started_at: daysAgo(4), gap_ended_at: daysAgo(1) },
+      { id: 1, period_started_at: daysAgo(61), period_ended_at: daysAgo(31),
+        monthly_traffic_bytes: 40 * gib, extra_traffic_bytes: 0,
+        total_bytes: 40 * gib, used_bytes: Math.round(38.2 * gib),
+        has_gap: false, gap_started_at: null, gap_ended_at: null },
+    ] };
+  }
   const usageMatch = /^services\/([^/]+)\/usage$/.exec(seg);
   if (method === 'GET' && usageMatch) {
     const s = services.find((x) => x['service_code'] === usageMatch[1]);

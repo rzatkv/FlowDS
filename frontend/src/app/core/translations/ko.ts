@@ -803,4 +803,11 @@ export const KO: Record<string, string> = {
   "Disk:": "디스크:",
   "Last outage:": "최근 장애:",
   "to": "~",
+  "Previous periods": "이전 기간",
+  "Period": "기간",
+  "Total quota": "총 용량",
+  "Period usage": "기간 사용량",
+  "Collection status": "수집 상태",
+  "Complete": "완전",
+  "No closed period is recorded for this service.": "이 서비스에 종료된 기간 기록이 없습니다.",
 };

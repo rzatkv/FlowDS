@@ -803,4 +803,11 @@ export const JA: Record<string, string> = {
   "Disk:": "ディスク：",
   "Last outage:": "前回の障害：",
   "to": "〜",
+  "Previous periods": "過去の期間",
+  "Period": "期間",
+  "Total quota": "総容量",
+  "Period usage": "期間の使用量",
+  "Collection status": "収集状態",
+  "Complete": "完全",
+  "No closed period is recorded for this service.": "このサービスに終了した期間の記録はありません。",
 };

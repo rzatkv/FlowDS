@@ -29,7 +29,7 @@ from django.utils import timezone
 
 from . import nfsen
 from .common import _shell_ok, log, restore_service, run_shell_execution
-from .models import Service
+from .models import Service, ServicePeriodArchive
 from .monitor_health import evaluate_health, mark_degraded
 
 logger = logging.getLogger(__name__)
@@ -98,10 +98,43 @@ def _snapshot_baseline(service, new_anchor_at):
         f"no NfSen row for {service.full_interface}")
 
 
-def reset_traffic(service, anchor_at, baseline=None):
-    """Reset usage to the default quota and re-anchor collection."""
-    service.baseline_bytes = (_snapshot_baseline(service, anchor_at)
-                              if baseline is None else baseline)
+def _archive_period(service, anchor_at, reason):
+    """Archive the closing period BEFORE any counter is overwritten.
+
+    The window is [old period anchor, reset moment]; a monitor gap
+    overlapping it is flagged on the row so a low used_bytes reads as
+    possibly-uncounted, never as silently-real zero.
+    """
+    started = service.period_anchor_at or service.starts_at
+    monitor = service.monitor
+    gap_start = monitor.degraded_since or monitor.last_gap_started_at
+    gap_end = monitor.last_gap_ended_at
+    has_gap = bool(gap_start and gap_start <= anchor_at and
+                   (gap_end is None or started is None or gap_end >= started))
+    return ServicePeriodArchive.objects.create(
+        service=service, period_started_at=started,
+        period_ended_at=anchor_at, reset_mode=service.reset_mode,
+        reason=reason or service.reset_mode,
+        monthly_traffic_bytes=service.monthly_traffic_bytes,
+        extra_traffic_bytes=service.extra_traffic_bytes,
+        used_bytes=service.used_bytes,
+        baseline_bytes=service.baseline_bytes,
+        last_cumulative_bytes=service.last_cumulative_bytes,
+        has_gap=has_gap,
+        gap_started_at=gap_start if has_gap else None,
+        gap_ended_at=gap_end if has_gap else None)
+
+
+def reset_traffic(service, anchor_at, baseline=None, reason=""):
+    """Reset usage to the default quota and re-anchor collection.
+
+    The closing period is archived first; reset never destroys the
+    previous period's consumption history.
+    """
+    new_baseline = (_snapshot_baseline(service, anchor_at)
+                    if baseline is None else baseline)
+    _archive_period(service, anchor_at, reason)
+    service.baseline_bytes = new_baseline
     service.used_bytes = 0
     service.extra_traffic_bytes = 0
     service.period_anchor_at = anchor_at
@@ -153,7 +186,7 @@ def renew_service(service, next_starts_at=None, next_ends_at=None, now=None):
         service.next_ends_at = end
         service.save(update_fields=["next_starts_at", "next_ends_at", "updated_at"])
         _apply_next_period(service)
-        reset_traffic(service, start, baseline=baseline)
+        reset_traffic(service, start, baseline=baseline, reason="renewal")
         log("system", "system", f"service renewed {service.server_name}",
             f"{start} .. {end}")
         return "applied", None
@@ -238,7 +271,7 @@ def process_service_periods(now=None):
         if service.period_start != month_start:
             # Anchor date is the month's 1st: collection from that date is
             # exactly the new month, so the baseline is 0.
-            reset_traffic(service, month_anchor, baseline=0)
+            reset_traffic(service, month_anchor, baseline=0, reason="jalali_monthly")
             counts["monthly_reset"] += 1
     # Blocked services are due-processed only when a renewal is pending
     # (reset still applies; a manual block itself is never auto-restored).
@@ -262,7 +295,7 @@ def process_service_periods(now=None):
                     continue
             _apply_next_period(service)
             if service.reset_mode == "billing":
-                reset_traffic(service, due_at, baseline=baseline)
+                reset_traffic(service, due_at, baseline=baseline, reason="billing")
                 counts["billing_reset"] += 1
             elif service.status == "limited":
                 restore_service(service)
@@ -307,7 +340,7 @@ def manual_reset(service, now=None):
         raise ValueError("status")
     now = now or timezone.now()
     baseline = _snapshot_baseline(service, now)
-    reset_traffic(service, now, baseline=baseline)
+    reset_traffic(service, now, baseline=baseline, reason="manual")
     log("system", "system", f"manual traffic reset {service.server_name}",
         f"mode={service.reset_mode}")
     return service

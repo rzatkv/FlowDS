@@ -803,4 +803,11 @@ export const FR: Record<string, string> = {
   "Disk:": "Disque :",
   "Last outage:": "Dernier incident :",
   "to": "à",
+  "Previous periods": "Périodes précédentes",
+  "Period": "Période",
+  "Total quota": "Quota total",
+  "Period usage": "Usage de la période",
+  "Collection status": "État de la collecte",
+  "Complete": "Complet",
+  "No closed period is recorded for this service.": "Aucune période clôturée n'est enregistrée pour ce service.",
 };

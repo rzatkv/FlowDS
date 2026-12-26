@@ -38,10 +38,16 @@ def _day_bounds(day):
     return start, start + timedelta(days=1)
 
 
-def _sample_value(service, upload, download, total):
+def _sample_value(service, upload, download, total, used=0):
     """The bytes a service counts, per its traffic_calc method — the same
     value collect stores in used_bytes. Charts/cards must not silently
-    use upload+download for a download-only service."""
+    use upload+download for a download-only service.
+
+    Accumulated DB usage wins when present: raw NfSen cumulative drops
+    when raw files are deleted, and ریز مصرف must not follow it down.
+    Legacy samples (used=0) fall back to the raw cumulative."""
+    if used:
+        return int(used)
     if service is None:
         return int(total or 0)
     return {"download": int(download or 0), "upload": int(upload or 0),
@@ -60,8 +66,8 @@ def _daily_deltas(samples, days, services_by_id=None):
     start = days[0]
     services_by_id = services_by_id or {}
     per_service = {}
-    for service_id, sampled_at, upload, download, total in samples:
-        total = _sample_value(services_by_id.get(service_id), upload, download, total)
+    for service_id, sampled_at, upload, download, total, used in samples:
+        total = _sample_value(services_by_id.get(service_id), upload, download, total, used)
         day = timezone.localtime(sampled_at).date()
         entry = per_service.setdefault(service_id, {"before": None, "max": {}})
         if day < start:
@@ -112,7 +118,7 @@ def stats_cards():
     samples = TrafficSample.objects.filter(
         sampled_at__gte=start_dt - timedelta(days=31), sampled_at__lt=end_dt,
     ).values_list("service_id", "sampled_at", "upload_bytes",
-                  "download_bytes", "total_bytes")
+                  "download_bytes", "total_bytes", "used_bytes")
     deltas = _daily_deltas(samples, [today], {s.id: s for s in services})
     names = {s.id: s.server_name for s in services}
     daily_list = sorted(
@@ -158,7 +164,7 @@ def chart_data(kind="total", range_key="30d", monitor=None, customer=None, servi
         service_id__in=service_ids,
         sampled_at__gte=start_dt - timedelta(days=31), sampled_at__lt=end_dt,
     ).values_list("service_id", "sampled_at", "upload_bytes",
-                  "download_bytes", "total_bytes")
+                  "download_bytes", "total_bytes", "used_bytes")
     deltas = _daily_deltas(samples, days, {s.id: s for s in services})
     if not any(any(d) for d in deltas.values()):
         # No samples in range (e.g. collected before samples existed):

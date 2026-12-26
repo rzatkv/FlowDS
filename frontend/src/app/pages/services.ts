@@ -1233,6 +1233,13 @@ export class ServiceControlPage {
   }
 }
 
+interface PeriodArchive {
+  id: number; period_started_at: string | null; period_ended_at: string;
+  monthly_traffic_bytes: number; extra_traffic_bytes: number;
+  total_bytes: number; used_bytes: number; has_gap: boolean;
+  gap_started_at: string | null; gap_ended_at: string | null;
+}
+
 /** ترافیک سرویس — pick a service, see the traffic chart. */
 @Component({
   selector: 'app-service-traffic-page',
@@ -1267,6 +1274,42 @@ export class ServiceControlPage {
         } @else if (!labels().length) {
           <div class="empty">{{ i18n.d('noData') }}</div>
         }
+        <section class="card" style="margin-top:16px">
+          <h2 style="margin:0 0 12px">{{ i18n.t('دوره‌های قبلی', 'Previous periods') }}</h2>
+          @if (archives().length) {
+            <div class="table-wrap">
+              <table class="tbl">
+                <thead><tr>
+                  <th>{{ i18n.t('بازه دوره', 'Period') }}</th>
+                  <th>{{ i18n.t('حجم کل', 'Total quota') }}</th>
+                  <th>{{ i18n.t('مصرف دوره', 'Period usage') }}</th>
+                  <th>{{ i18n.t('وضعیت جمع‌آوری', 'Collection status') }}</th>
+                </tr></thead>
+                <tbody>
+                  @for (a of archives(); track a.id) {
+                    <tr>
+                      <td>{{ i18n.date(a.period_started_at) }} {{ i18n.t('تا', 'to') }} {{ i18n.date(a.period_ended_at) }}</td>
+                      <td><bdi dir="ltr">{{ i18n.bytes(a.total_bytes) }}</bdi></td>
+                      <td><bdi dir="ltr">{{ i18n.bytes(a.used_bytes) }}</bdi></td>
+                      <td>
+                        @if (a.has_gap) {
+                          <span class="badge bad">{{ i18n.t('اختلال در جمع‌آوری', 'Collection degraded') }}</span>
+                          <div class="muted" style="margin-top:4px;font-size:12px">
+                            {{ i18n.date(a.gap_started_at) }} {{ i18n.t('تا', 'to') }} {{ i18n.date(a.gap_ended_at) }}
+                          </div>
+                        } @else {
+                          <span class="badge ok">{{ i18n.t('کامل', 'Complete') }}</span>
+                        }
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          } @else {
+            <div class="empty">{{ i18n.t('دوره بسته‌شده‌ای برای این سرویس ثبت نشده است.', 'No closed period is recorded for this service.') }}</div>
+          }
+        </section>
       } @else {
         <section class="card">
           <div class="empty">{{ i18n.t('برای مشاهده نمودار ترافیک، یک سرویس انتخاب کنید.', 'Select a service to view the traffic chart.') }}</div>
@@ -1285,6 +1328,7 @@ export class ServiceTrafficPage {
   kind = signal<ChartKind>('area');
   range = signal('30d');
   chartLoading = signal(false);
+  archives = signal<PeriodArchive[]>([]);
 
   selectedId = signal<number | null>(null);
 
@@ -1297,6 +1341,7 @@ export class ServiceTrafficPage {
           this.selectedId.set(first.id);
           this.selected.set(first);
           this.loadChart();
+          this.loadArchives();
         }
       },
       error: () => undefined,
@@ -1312,12 +1357,22 @@ export class ServiceTrafficPage {
     this.selected.set(this.services().find((s) => s.id === id) ?? null);
     this.labels.set([]);
     this.series.set([]);
-    if (id !== null) this.loadChart();
+    this.archives.set([]);
+    if (id !== null) { this.loadChart(); this.loadArchives(); }
   }
 
   onRange(range: string): void {
     this.range.set(range);
     this.loadChart();
+  }
+
+  loadArchives(): void {
+    const id = this.selectedId();
+    if (id === null) return;
+    this.api.get<{ results: PeriodArchive[] }>(`services/${id}/period-archives/`).subscribe({
+      next: (res) => this.archives.set(res.results ?? []),
+      error: () => this.archives.set([]),
+    });
   }
 
   loadChart(): void {

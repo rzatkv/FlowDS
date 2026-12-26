@@ -6,7 +6,7 @@ from rest_framework import serializers
 from .crypto import decrypt, encrypt
 from .models import (ApiKey, ApiRole, CalendarEvent, Customer, Device, EmailTemplate, Execution,
                      LogEntry,
-                     Monitor, Service, Shell, SystemSettings, StaffProfile, StaffRole, TerminalLog, TrafficAlert,
+                     Monitor, Service, ServicePeriodArchive, Shell, SystemSettings, StaffProfile, StaffRole, TerminalLog, TrafficAlert,
                      TrafficPurchase)
 from .permissions_catalog import ALL_STAFF_CODES, API_PERMISSIONS
 from .shellrules import parse_ip_addresses, validate_shell
@@ -597,6 +597,26 @@ class ServiceSerializer(serializers.ModelSerializer):
                 setattr(service, field, value)
             service.save(update_fields=list(updates) + ["updated_at"])
         return service
+
+
+class ServicePeriodArchiveSerializer(serializers.ModelSerializer):
+    used_display = serializers.SerializerMethodField()
+    total_bytes = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ServicePeriodArchive
+        fields = ["id", "service", "period_started_at", "period_ended_at",
+                  "reset_mode", "reason", "monthly_traffic_bytes",
+                  "extra_traffic_bytes", "total_bytes", "used_bytes",
+                  "used_display", "has_gap", "gap_started_at",
+                  "gap_ended_at", "created_at"]
+        read_only_fields = fields
+
+    def get_used_display(self, obj):
+        return traffic_display(obj.used_bytes)
+
+    def get_total_bytes(self, obj):
+        return obj.monthly_traffic_bytes + obj.extra_traffic_bytes
 
 
 class TrafficPurchaseSerializer(serializers.ModelSerializer):

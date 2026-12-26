@@ -803,4 +803,11 @@ export const AR: Record<string, string> = {
   "Disk:": "القرص:",
   "Last outage:": "آخر خلل:",
   "to": "إلى",
+  "Previous periods": "الفترات السابقة",
+  "Period": "الفترة",
+  "Total quota": "الحصة الكلية",
+  "Period usage": "استهلاك الفترة",
+  "Collection status": "حالة الجمع",
+  "Complete": "مكتمل",
+  "No closed period is recorded for this service.": "لا توجد فترة منتهية مسجلة لهذه الخدمة.",
 };

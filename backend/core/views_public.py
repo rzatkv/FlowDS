@@ -15,7 +15,7 @@ from .periods import (SnapshotUnavailable, end_service, renew_service,
 from .pagination import StandardPagination
 from .serializers import (CustomerSerializer, ExecutionSerializer,
                           PublicDeviceSerializer, PublicMonitorSerializer,
-                          ServiceSerializer, TrafficPurchaseSerializer)
+                          ServicePeriodArchiveSerializer, ServiceSerializer, TrafficPurchaseSerializer)
 from .stats import chart_data
 from .throttling import PublicApiRateThrottle
 from .traffic_apply import (ServiceBlockedError, apply_add_traffic,
@@ -262,6 +262,8 @@ class PublicServiceUsageView(PublicView):
                 service.monitor.last_collected_at.isoformat()
                 if service.monitor and service.monitor.last_collected_at else None),
             "updated_at": data["updated_at"],
+            "period_archives": ServicePeriodArchiveSerializer(
+                service.period_archives.all()[:60], many=True).data,
         })
 
 

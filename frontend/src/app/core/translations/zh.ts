@@ -803,4 +803,11 @@ export const ZH: Record<string, string> = {
   "Disk:": "磁盘：",
   "Last outage:": "上次异常：",
   "to": "至",
+  "Previous periods": "以前的周期",
+  "Period": "周期",
+  "Total quota": "总配额",
+  "Period usage": "周期用量",
+  "Collection status": "采集状态",
+  "Complete": "完整",
+  "No closed period is recorded for this service.": "此服务没有已结束的周期记录。",
 };

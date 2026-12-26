@@ -27,7 +27,7 @@ from .permissions_catalog import catalog
 from .reports import make_api_docs_pdf, make_pdf, make_txt, make_xlsx
 from .serializers import (ApiKeySerializer, ApiRoleSerializer, CustomerSerializer, DeviceSerializer,
                           EmailTemplateSerializer, ExecutionSerializer, LogEntrySerializer,
-                          MonitorSerializer, ServiceSerializer, ShellSerializer, StaffRoleSerializer,
+                          MonitorSerializer, ServicePeriodArchiveSerializer, ServiceSerializer, ShellSerializer, StaffRoleSerializer,
                           StaffSerializer, TerminalLogSerializer, TrafficAlertSerializer,
                           TrafficPurchaseSerializer)
 from .periods import SnapshotUnavailable, end_service, manual_reset, renew_service
@@ -469,6 +469,7 @@ class ServiceViewSet(BaseViewSet):
     permission_map = crud_map("services", {"add_traffic": "services.add_traffic",
                                            "renew": "services.edit",
                                            "reset_traffic": "services.control",
+                                           "period_archives": "services.view",
                                            "end": "services.control"})
 
     def get_queryset(self):
@@ -531,6 +532,17 @@ class ServiceViewSet(BaseViewSet):
         data = self.get_serializer(service).data
         data["renewal"] = result
         return Response(data)
+
+    @action(detail=True, methods=["get"], url_path="period-archives")
+    def period_archives(self, request, pk=None):
+        """Closed traffic periods of this service, newest first.
+
+        Reset archives the previous period instead of destroying it,
+        so prior consumption (and any gap flag) stays visible.
+        """
+        service = self.get_object()
+        rows = service.period_archives.all()[:60]
+        return Response({"results": ServicePeriodArchiveSerializer(rows, many=True).data})
 
     @action(detail=True, methods=["post"], url_path="reset-traffic")
     def reset_traffic(self, request, pk=None):

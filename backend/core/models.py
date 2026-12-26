@@ -263,7 +263,40 @@ class TrafficSample(models.Model):
     upload_bytes = models.BigIntegerField(default=0)
     download_bytes = models.BigIntegerField(default=0)
     total_bytes = models.BigIntegerField(default=0)
+    # Accumulated period usage in the FlowDS DB after this collect.
+    # ریز مصرف aggregates THIS, not the raw NfSen cumulative, so raw
+    # file deletion/gap can never distort daily/monthly/yearly detail.
+    # 0 = legacy sample written before accumulation existed.
+    used_bytes = models.BigIntegerField(default=0)
     sampled_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+
+class ServicePeriodArchive(models.Model):
+    """One closed traffic period, archived at reset BEFORE counters reset.
+
+    A period reset must never destroy history: the previous period's
+    quota/extra/used (and whether a collection gap overlapped it, so a
+    low number is flagged as possibly uncounted instead of looking
+    like real zero usage) stays readable forever.
+    """
+    service = models.ForeignKey(Service, on_delete=models.CASCADE,
+                                related_name="period_archives")
+    period_started_at = models.DateTimeField(null=True, blank=True)
+    period_ended_at = models.DateTimeField()
+    reset_mode = models.CharField(max_length=16, blank=True)
+    reason = models.CharField(max_length=32, blank=True)
+    monthly_traffic_bytes = models.BigIntegerField(default=0)
+    extra_traffic_bytes = models.BigIntegerField(default=0)
+    used_bytes = models.BigIntegerField(default=0)
+    baseline_bytes = models.BigIntegerField(default=0)
+    last_cumulative_bytes = models.BigIntegerField(default=0)
+    has_gap = models.BooleanField(default=False)
+    gap_started_at = models.DateTimeField(null=True, blank=True)
+    gap_ended_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-period_ended_at", "-id"]
 
 
 class TrafficPurchase(models.Model):
