@@ -66,8 +66,8 @@ const devices: Row[] = [
 ];
 
 const monitors: Row[] = [
-  { id: 1, device_name: 'NetFlow-Collector-01', nfsen_ip: '172.16.1.234', nfsen_domain: 'https://netflow.example.ir/nfsen-api', has_api_key: true, collect_interval_minutes: 3, last_test_ok: true, last_test_at: daysAgo(0, 1), last_collected_at: daysAgo(0, 0) },
-  { id: 2, device_name: 'NetFlow-Collector-02', nfsen_ip: '172.16.1.235', nfsen_domain: 'https://netflow2.example.ir/nfsen-api', has_api_key: true, collect_interval_minutes: 5, last_test_ok: true, last_test_at: daysAgo(0, 2), last_collected_at: daysAgo(0, 0) },
+  { id: 1, device_name: 'NetFlow-Collector-01', nfsen_ip: '172.16.1.234', nfsen_domain: 'https://netflow.example.ir/nfsen-api', has_api_key: true, collect_interval_minutes: 3, last_test_ok: true, last_test_at: daysAgo(0, 1), last_collected_at: daysAgo(0, 0), collect_degraded: false, degraded_since: null, degraded_reason: '', last_gap_started_at: daysAgo(2, 3), last_gap_ended_at: daysAgo(2, 1), disk_used_percent: 42.5, disk_critical: false },
+  { id: 2, device_name: 'NetFlow-Collector-02', nfsen_ip: '172.16.1.235', nfsen_domain: 'https://netflow2.example.ir/nfsen-api', has_api_key: true, collect_interval_minutes: 5, last_test_ok: true, last_test_at: daysAgo(0, 2), last_collected_at: daysAgo(0, 3), collect_degraded: true, degraded_since: daysAgo(0, 3), degraded_reason: 'دیسک سرور NfSen در وضعیت بحرانی است (97.5٪)', last_gap_started_at: daysAgo(0, 3), last_gap_ended_at: null, disk_used_percent: 97.5, disk_critical: true },
 ];
 
 const monitorInterfaces: Record<number, Record<string, unknown>[]> = {

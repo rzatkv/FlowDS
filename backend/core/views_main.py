@@ -337,6 +337,14 @@ class MonitorViewSet(BaseViewSet):
             log("admin", request.user.username,
                 f"force collect monitor {monitor.device_name} failed", str(exc)[:500], request)
             return error_response(request, "collect_failed", 400, diagnostic=str(exc))
+        if not result.get("ok", True):
+            # Health gap / failed collect: last good readings were kept
+            # and the monitor is degraded; say so instead of success.
+            log("admin", request.user.username,
+                f"force collect monitor {monitor.device_name} degraded",
+                str(result.get("error") or "")[:500], request)
+            return error_response(request, "collect_failed", 400,
+                                  diagnostic=result.get("error"))
         log("admin", request.user.username,
             f"force collect monitor {monitor.device_name}",
             f"{result.get('updated', 0)}/{result.get('services', 0)} services", request)

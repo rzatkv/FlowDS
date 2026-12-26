@@ -88,6 +88,18 @@ def test_monitor(monitor, api_key=None):
     return True, {}, "اتصال موفقیت آمیز بود"
 
 
+def health(monitor):
+    """(status, data) — NfSen /health, checked before every collect.
+
+    Extended fields: ok, gap, disk_used_percent, disk_critical,
+    newest_file_age_seconds, nfcapd_running. An older API without the
+    extended fields still answers 200 and is treated as healthy by the
+    caller (missing fields are not a gap).
+    """
+    status, data, _ = _request(monitor, "GET", "/health", timeout=20)
+    return status, data if isinstance(data, dict) else {}
+
+
 def list_interfaces(monitor):
     """(status, data) — interface rows of this NfSen server (MySQL-backed)."""
     status, data, _ = _request(monitor, "GET", "/api/v1/interfaces")

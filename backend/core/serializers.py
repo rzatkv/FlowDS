@@ -373,8 +373,16 @@ class MonitorSerializer(serializers.ModelSerializer):
         model = Monitor
         fields = ["id", "device_name", "nfsen_ip", "nfsen_domain", "api_key", "has_api_key",
                   "collect_interval_minutes", "last_test_ok", "last_test_at", "last_collected_at",
+                  "last_collect_attempt_at", "collect_degraded", "degraded_since",
+                  "degraded_reason", "last_gap_started_at", "last_gap_ended_at",
+                  "last_health_at", "disk_used_percent", "disk_critical",
                   "created_at", "updated_at"]
-        read_only_fields = ["last_test_ok", "last_test_at", "last_collected_at"]
+        read_only_fields = ["last_test_ok", "last_test_at", "last_collected_at",
+                            "last_collect_attempt_at", "collect_degraded",
+                            "degraded_since", "degraded_reason",
+                            "last_gap_started_at", "last_gap_ended_at",
+                            "last_health_at", "disk_used_percent",
+                            "disk_critical"]
 
     def validate_collect_interval_minutes(self, value):
         if not isinstance(value, int) or isinstance(value, bool) \

@@ -798,4 +798,9 @@ export const ZH: Record<string, string> = {
   "Update service period end date": "修正服务周期结束日期",
   "Corrects the current period end date (ends_at) immediately by sending ends_at; this method syncs a WHMCS next due date edit (nextduedate) into FlowDS and, unlike renew, moves the current due reset and block moment right away, even into the past (the expiry block or a still-pending renewal then applies on the next system tick). A registered renewal ending at or before the new ends_at is cleared; a later renewal stays. If the service was expiry-blocked and the new ends_at is in the future, the unblock shell runs and the service reactivates, unless traffic is exhausted or the shell fails. The response is the full service plus pending_renewal_cleared and unblocked. An ended or deleted service returns validation_error and an invalid or empty date returns invalid_date. The required permission is services.write.": "通过发送 ends_at 立即修正当前周期结束日期；此方法将 WHMCS 到期日（nextduedate）的编辑同步到 FlowDS，与续期不同，它会立即移动当前重置和封锁时刻，即使日期已过去。结束时间不晚于新 ends_at 的已登记续期会被清除；更晚的续期保留。若服务因周期结束被封锁且新 ends_at 在未来，将运行解除封锁脚本并重新激活服务，除非流量已用尽或脚本失败。响应为完整服务加 pending_renewal_cleared 和 unblocked。已结束或已删除服务返回 validation_error，无效或空日期返回 invalid_date。所需权限为 services.write。",
   "WHMCS sync: when an admin edits a service next due date (nextduedate) in WHMCS, the WHMCS module immediately corrects the period end date (ends_at) in FlowDS through PATCH /api/v1/services/{service_code}/period/ with the services.write permission; the current due reset and block moment moves right away, and an expiry-blocked service with a future new date is unblocked.": "WHMCS 同步：管理员在 WHMCS 中编辑服务到期日（nextduedate）时，WHMCS 模块会立即通过 PATCH /api/v1/services/{service_code}/period/（services.write 权限）修正 FlowDS 中的周期结束日期（ends_at）；当前重置和封锁时刻立即移动，因周期结束被封锁且新日期在未来的服务会被解除封锁。",
+  "Collection degraded": "采集异常",
+  "Outage started:": "异常开始：",
+  "Disk:": "磁盘：",
+  "Last outage:": "上次异常：",
+  "to": "至",
 };

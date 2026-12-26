@@ -13,13 +13,16 @@ interface Monitor {
   id: number; device_name: string; nfsen_ip: string; nfsen_domain: string;
   has_api_key: boolean; collect_interval_minutes: number;
   last_test_ok: boolean | null; last_test_at: string | null; last_collected_at: string | null;
+  collect_degraded?: boolean; degraded_since?: string | null; degraded_reason?: string;
+  last_gap_started_at?: string | null; last_gap_ended_at?: string | null;
+  disk_used_percent?: number | null; disk_critical?: boolean;
 }
 interface MonitorTestResult {
   ok: boolean; output?: string | null; error?: string | null; detail?: string | null;
 }
 interface CollectResult {
   ok: boolean; detail?: string | null; services?: number; updated?: number;
-  last_collected_at?: string | null; error?: string | null;
+  last_collected_at?: string | null; error?: string | null; degraded?: boolean;
 }
 interface Purchase {
   id: number; service: number | string | null; service_code: string | null;
@@ -99,7 +102,25 @@ const EMPTY_CHART: ChartData = { labels: [], series: [] };
         <tbody>
           @for (m of monitors(); track m.id) {
             <tr>
-              <td><strong>{{ m.device_name }}</strong></td>
+              <td><strong>{{ m.device_name }}</strong>
+                @if (m.collect_degraded) {
+                  <div style="margin-top:6px"><span class="badge bad">{{ i18n.t('اختلال در جمع‌آوری', 'Collection degraded') }}</span></div>
+                  <div class="muted" style="margin-top:4px;font-size:12px">
+                    {{ i18n.t('شروع اختلال:', 'Outage started:') }} {{ i18n.date(m.degraded_since) }}
+                    @if (m.disk_critical) {
+                      · {{ i18n.t('دیسک:', 'Disk:') }} {{ diskText(m) }}
+                    }
+                  </div>
+                  @if (m.degraded_reason) {
+                    <div class="field-error" style="margin-top:2px;font-size:12px">{{ m.degraded_reason }}</div>
+                  }
+                } @else if (m.last_gap_ended_at) {
+                  <div class="muted" style="margin-top:4px;font-size:12px">
+                    {{ i18n.t('آخرین اختلال:', 'Last outage:') }}
+                    {{ i18n.date(m.last_gap_started_at) }} {{ i18n.t('تا', 'to') }} {{ i18n.date(m.last_gap_ended_at) }}
+                  </div>
+                }
+              </td>
               <td class="mono">{{ m.nfsen_ip }}</td>
               <td class="mono">{{ m.nfsen_domain || '—' }}</td>
               <td>{{ i18n.num(m.collect_interval_minutes) }}</td>
@@ -215,6 +236,9 @@ const EMPTY_CHART: ChartData = { labels: [], series: [] };
           <strong>{{ i18n.num(r.updated ?? 0) }}</strong>
           {{ i18n.t('از', 'of') }} <strong>{{ i18n.num(r.services ?? 0) }}</strong></p>
         <p>{{ i18n.t('آخرین جمع‌آوری:', 'Last collected:') }} {{ i18n.date(r.last_collected_at) }}</p>
+        @if (r.degraded) {
+          <p><span class="badge bad">{{ i18n.t('اختلال در جمع‌آوری', 'Collection degraded') }}</span></p>
+        }
       }
       @if (r.error || r.detail) { <p class="field-error">{{ r.error || r.detail }}</p> }
     }
@@ -269,6 +293,12 @@ export class MonitorsPage {
   constructor() { this.load(); }
 
   fe(field: string): string { return this.formErrors()[field]?.[0] ?? ''; }
+  diskText(m: Monitor): string {
+    if (m.disk_used_percent === null || m.disk_used_percent === undefined) return '—';
+    return this.i18n.lang() === 'fa'
+      ? `${this.i18n.num(m.disk_used_percent)}٪`
+      : `${m.disk_used_percent}%`;
+  }
   formValid(): boolean {
     return !!this.form.device_name.trim()
       && (!!this.form.nfsen_ip.trim() || !!this.form.nfsen_domain.trim())

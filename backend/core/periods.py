@@ -30,6 +30,7 @@ from django.utils import timezone
 from . import nfsen
 from .common import _shell_ok, log, restore_service, run_shell_execution
 from .models import Service
+from .monitor_health import evaluate_health, mark_degraded
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +79,12 @@ def _snapshot_baseline(service, new_anchor_at):
     to the next tick rather than resetting on a guessed baseline.
     """
     new_date = timezone.localtime(new_anchor_at).date()
+    # A health gap would snapshot a partial/zero baseline and silently
+    # resurrect or erase usage after the reset: wait for recovery.
+    health = evaluate_health(service.monitor)
+    if health["blocking"]:
+        mark_degraded(service.monitor, health["reason"], health=health)
+        raise SnapshotUnavailable(health["reason"])
     try:
         results = nfsen.collect_batch(service.monitor, [service.full_interface],
                                       new_date.isoformat(),
@@ -99,8 +106,13 @@ def reset_traffic(service, anchor_at, baseline=None):
     service.extra_traffic_bytes = 0
     service.period_anchor_at = anchor_at
     service.period_start = timezone.localtime(anchor_at).date()
+    # Last cumulative inside the NEW anchor window is the baseline
+    # snapshot itself; keeping the old window's counter would make the
+    # collect regression guard reject valid readings after a reset.
+    service.last_cumulative_bytes = service.baseline_bytes
     service.save(update_fields=["baseline_bytes", "used_bytes", "extra_traffic_bytes",
-                                "period_anchor_at", "period_start", "updated_at"])
+                                "period_anchor_at", "period_start",
+                                "last_cumulative_bytes", "updated_at"])
     # Limited -> unlimit; expiry-blocked -> unblock. A manual block stays:
     # restore_service would unblock it, so only restore when allowed.
     if service.status == "limited" or (service.status == "blocked" and service.expiry_blocked):

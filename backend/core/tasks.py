@@ -11,6 +11,7 @@ from django.utils.dateparse import parse_datetime
 from . import nfsen
 from .common import _shell_ok, enforce_traffic_limit, log, run_shell_execution
 from .models import AlertFiring, Monitor, Service, SystemSettings, TrafficAlert, TrafficSample
+from .monitor_health import evaluate_health, mark_degraded, mark_recovered
 from .periods import NO_COLLECT_STATUSES, anchor_date, jalali_month_start, process_service_periods
 from .sms import render_template, send_sms
 
@@ -30,24 +31,40 @@ def collect_monitor(monitor, claimed_at=None):
     so a 3-minute interval collected roughly every 9 minutes. A per-monitor
     lock also stops duplicate/overlapping collections of the same monitor,
     whose late finishes kept pushing the next due time further out.
+
+    Gap prevention: NfSen /health is checked first. On a health gap /
+    nfcapd down / unreachable health, or a failed collect, the monitor
+    is marked degraded, the last good readings and the success anchor
+    (``last_collected_at``) are kept untouched — usage is never
+    silently counted as zero — and the scheduler retries in one minute
+    instead of waiting the full interval. Disk-critical alone still
+    collects (data is valid) but marks degraded so the admin is warned
+    before the disk fills. Regressed (cumulative went backwards) or
+    missing NfSen rows likewise keep the last good reading per service.
     """
     anchor = claimed_at or timezone.now()
     lock_key = f"flowds:collect:{monitor.id}"
     if not cache.add(lock_key, "1", timeout=900):
         last = monitor.last_collected_at or anchor
-        return {"services": 0, "updated": 0, "skipped": True,
+        return {"ok": True, "services": 0, "updated": 0, "skipped": True,
+                "degraded": monitor.collect_degraded,
                 "last_collected_at": last.isoformat()}
     try:
-        monitor.last_collected_at = anchor
-        monitor.save(update_fields=["last_collected_at"])
+        monitor.refresh_from_db()
+        monitor.last_collect_attempt_at = timezone.now()
+        monitor.save(update_fields=["last_collect_attempt_at", "updated_at"])
+        health = evaluate_health(monitor)
+        if health["blocking"]:
+            mark_degraded(monitor, health["reason"], health=health)
+            return {"ok": False, "services": 0, "updated": 0,
+                    "degraded": True, "error": health["reason"],
+                    "last_collected_at": (monitor.last_collected_at.isoformat()
+                                          if monitor.last_collected_at else None)}
         # No collection for blocked/ended/deleted/inactive services;
         # limited services DO collect (their usage keeps counting).
         services = list(Service.objects.filter(monitor=monitor)
                         .exclude(status__in=NO_COLLECT_STATUSES)
                         .select_related("device", "customer"))
-        if not services:
-            return {"services": 0, "updated": 0,
-                    "last_collected_at": anchor.isoformat()}
         # Usage counts from each service's period anchor date; group the
         # NfSen batch query by anchor date. used = cumulative - baseline
         # (baseline snapshot taken when the anchor last moved), so usage
@@ -55,20 +72,34 @@ def collect_monitor(monitor, claimed_at=None):
         by_anchor = {}
         for service in services:
             by_anchor.setdefault(anchor_date(service), []).append(service)
+        fetched = []  # (start_date, group, by_iface); fetch all before applying any
+        try:
+            for start_date, group in by_anchor.items():
+                interfaces = sorted({s.full_interface for s in group})
+                results = nfsen.collect_batch(
+                    monitor, interfaces, start_date.isoformat(),
+                    timezone.localdate().isoformat())
+                by_iface = {}
+                for item in results:
+                    name = item.get("interface") or item.get("name") or ""
+                    by_iface[name] = item
+                fetched.append((start_date, group, by_iface))
+        except Exception as exc:
+            reason = f"جمع‌آوری از سرور NfSen ناموفق بود: {exc}"
+            mark_degraded(monitor, reason, health=health)
+            return {"ok": False, "services": len(services), "updated": 0,
+                    "degraded": True, "error": reason,
+                    "last_collected_at": (monitor.last_collected_at.isoformat()
+                                          if monitor.last_collected_at else None)}
         updated = 0
-        for start_date, group in by_anchor.items():
-            interfaces = sorted({s.full_interface for s in group})
-            results = nfsen.collect_batch(monitor, interfaces, start_date.isoformat(),
-                                          timezone.localdate().isoformat())
-            by_iface = {}
-            for item in results:
-                name = item.get("interface") or item.get("name") or ""
-                by_iface[name] = item
+        problems = []
+        for start_date, group, by_iface in fetched:
             for service in group:
                 item = by_iface.get(service.full_interface)
                 if not item:
+                    problems.append(
+                        f"برای سرویس {service.server_name} ردیفی از NfSen نیامد")
                     continue
-                updated += 1
                 upload = int(item.get("upload_bytes") or 0)
                 download = int(item.get("download_bytes") or 0)
                 total = int(item.get("total_bytes") or upload + download)
@@ -78,20 +109,49 @@ def collect_monitor(monitor, claimed_at=None):
                 if service.reset_mode == "jalali_monthly" and \
                         service.period_start != start_date:
                     baseline = 0  # new Jalali month: anchor date moved itself
+                if service.period_start == start_date and \
+                        cumulative < service.last_cumulative_bytes:
+                    # Cumulative counter went backwards inside the same
+                    # anchor window: NfSen files are missing. Keep the
+                    # last good reading instead of counting a drop/zero.
+                    problems.append(
+                        f"خوانش سرویس {service.server_name} از NfSen عقب‌گرد "
+                        "داشت و خوانش قبلی نگه داشته شد")
+                    continue
+                updated += 1
                 service.last_cumulative_bytes = cumulative
                 service.used_bytes = max(cumulative - baseline, 0)
                 service.baseline_bytes = baseline
-                if not service.period_start:
-                    service.period_start = start_date
+                service.period_start = start_date
                 service.save(update_fields=["used_bytes", "baseline_bytes",
                                             "last_cumulative_bytes",
                                             "period_start", "updated_at"])
                 TrafficSample.objects.create(service=service, upload_bytes=upload,
                                              download_bytes=download, total_bytes=total)
+        if services and updated == 0:
+            reason = "؛ ".join(problems) or "جمع‌آوری از سرور NfSen نتیجه‌ای نداشت"
+            mark_degraded(monitor, reason, health=health)
+            return {"ok": False, "services": len(services), "updated": 0,
+                    "degraded": True, "error": reason,
+                    "last_collected_at": (monitor.last_collected_at.isoformat()
+                                          if monitor.last_collected_at else None)}
+        # Success (possibly partial): only now does the success anchor move.
+        monitor.last_collected_at = anchor
+        monitor.save(update_fields=["last_collected_at", "updated_at"])
         limited = sum(1 for service in services if enforce_traffic_limit(service))
         log("system", "system", f"collect monitor {monitor.device_name}",
             f"{len(services)} services, {limited} limited at 100%")
-        return {"services": len(services), "updated": updated, "limited": limited,
+        degraded_reason = health["reason"] if health["degraded"] else ""
+        if problems:
+            degraded_reason = "؛ ".join(
+                part for part in (degraded_reason, "؛ ".join(problems)) if part)
+        if degraded_reason:
+            mark_degraded(monitor, degraded_reason, health=health)
+        else:
+            mark_recovered(monitor, health=health)
+        return {"ok": True, "services": len(services), "updated": updated,
+                "limited": limited, "degraded": bool(degraded_reason),
+                "error": degraded_reason or None,
                 "last_collected_at": anchor.isoformat()}
     finally:
         cache.delete(lock_key)
@@ -120,24 +180,44 @@ def collect_due_monitors():
     due = []
     for monitor in Monitor.objects.all():
         interval = timedelta(minutes=max(1, monitor.collect_interval_minutes or 1))
-        if monitor.last_collected_at is None:
+        if monitor.collect_degraded:
+            # Degraded/failed monitor retries on the next minute tick
+            # instead of waiting the full collect interval, so a gap is
+            # closed as soon as NfSen recovers.
+            last_attempt = monitor.last_collect_attempt_at
+            if last_attempt is not None and \
+                    now < last_attempt + timedelta(minutes=1):
+                continue
+            anchor = now
+        elif monitor.last_collected_at is None:
+            # Never collected successfully: dispatch now, but a claim
+            # younger than one interval means a round is already in
+            # flight (its failure would flip the monitor to degraded).
+            last_attempt = monitor.last_collect_attempt_at
+            if last_attempt is not None and now - last_attempt < interval:
+                continue
             anchor = now
         else:
             due_at = monitor.last_collected_at + interval
             if due_at > now:
                 continue
+            if monitor.last_collect_attempt_at is not None and \
+                    monitor.last_collect_attempt_at >= due_at:
+                continue  # this cycle is already claimed / in flight
             # Anchor to the exact due time, not to "now": claiming at now
             # added the beat tick's sub-second lateness to every cycle, so
             # the period drifted past the admin's exact interval. Only a
             # monitor that missed a whole cycle or more re-anchors to now
             # (one catch-up collection, never a burst).
             anchor = due_at if now - due_at < interval else now
-        # Claim this cycle atomically at dispatch time: the next collection
-        # is due exactly one interval after this anchor, and a second beat
-        # tick cannot enqueue a duplicate while this one is still running.
+        # Claim this cycle atomically at dispatch time via the attempt
+        # timestamp: the success anchor (last_collected_at) only moves
+        # when a collect actually succeeds, and a second beat tick
+        # cannot enqueue a duplicate while this one is still running.
         claimed = Monitor.objects.filter(
-            pk=monitor.pk, last_collected_at=monitor.last_collected_at,
-        ).update(last_collected_at=anchor)
+            pk=monitor.pk,
+            last_collect_attempt_at=monitor.last_collect_attempt_at,
+        ).update(last_collect_attempt_at=anchor)
         if not claimed:
             continue
         try:
@@ -147,8 +227,8 @@ def collect_due_monitors():
             # 1-second tick retries this monitor instead of silently
             # losing a whole interval, and keep dispatching the rest.
             Monitor.objects.filter(
-                pk=monitor.pk, last_collected_at=anchor,
-            ).update(last_collected_at=monitor.last_collected_at)
+                pk=monitor.pk, last_collect_attempt_at=anchor,
+            ).update(last_collect_attempt_at=monitor.last_collect_attempt_at)
             logger.warning("collect dispatch failed for monitor %s: %s",
                            monitor.id, exc)
             continue

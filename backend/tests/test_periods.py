@@ -54,6 +54,14 @@ class PeriodTests(TestCase):
                                              "total_bytes": 900}])
         self.snapshot.start()
         self.addCleanup(self.snapshot.stop)
+        # Reset-moment snapshot checks NfSen /health first; healthy here.
+        self.health_ok = patch(
+            "core.nfsen.health",
+            return_value=(200, {"ok": True, "gap": False,
+                                "disk_critical": False,
+                                "nfcapd_running": True}))
+        self.health_ok.start()
+        self.addCleanup(self.health_ok.stop)
 
     def make_service(self, **kw):
         defaults = dict(service_code="S1", server_name="srv-1",

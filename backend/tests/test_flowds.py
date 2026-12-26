@@ -36,6 +36,17 @@ class FlowDSTests(TestCase):
                                               api_key_enc=encrypt("k"))
         self.customer = Customer.objects.create(customer_code="C1", full_name="Ali",
                                                 email="ali@example.com", phone="09120000000")
+        # Collect rounds check NfSen /health first; healthy by default,
+        # individual gap tests override this patch.
+        self.health_ok = patch(
+            "core.nfsen.health",
+            return_value=(200, {"ok": True, "gap": False,
+                                "disk_used_percent": 10.0,
+                                "disk_critical": False,
+                                "newest_file_age_seconds": 30,
+                                "nfcapd_running": True}))
+        self.health_ok.start()
+        self.addCleanup(self.health_ok.stop)
 
     def make_service(self, **kw):
         defaults = dict(service_code="S1", server_name="srv-1", ip_addresses="192.168.1.1/24, 192.168.2.1/24",
@@ -1452,12 +1463,14 @@ class FlowDSTests(TestCase):
         # due at precisely that many minutes, not one second before
         for minutes in (1, 2, 3, 5, 7, 10, 15, 60, 1440):
             self.monitor.collect_interval_minutes = minutes
+            self.monitor.last_collect_attempt_at = None
             self.monitor.last_collected_at = (
                 timezone.now() - timedelta(minutes=minutes, seconds=-1))
             self.monitor.save()
             with patch.object(tasks.collect_monitor_task, "delay") as delay:
                 self.assertEqual(tasks.collect_due_monitors()["due"], [])
             delay.assert_not_called()
+            self.monitor.last_collect_attempt_at = None
             self.monitor.last_collected_at = timezone.now() - timedelta(minutes=minutes)
             self.monitor.save()
             with patch.object(tasks.collect_monitor_task, "delay") as delay:
@@ -1465,6 +1478,7 @@ class FlowDSTests(TestCase):
                     tasks.collect_due_monitors()["due"], [self.monitor.id])
             delay.assert_called_once()
         self.monitor.collect_interval_minutes = 3
+        self.monitor.last_collect_attempt_at = None
         self.monitor.last_collected_at = timezone.now() - timedelta(minutes=3)
         self.monitor.save()
         with patch.object(tasks.collect_monitor_task, "delay") as delay:
@@ -1476,8 +1490,11 @@ class FlowDSTests(TestCase):
         delay.assert_called_once()
         claimed = delay.call_args[0][1]
         self.monitor.refresh_from_db()
-        self.assertEqual(self.monitor.last_collected_at.isoformat(), claimed)
-        # not due again until exactly one interval after the claim
+        # claim lives on the attempt timestamp; the success anchor only
+        # moves when a collect actually succeeds
+        self.assertEqual(self.monitor.last_collect_attempt_at.isoformat(), claimed)
+        # not due again until exactly one interval after the last success
+        self.monitor.last_collect_attempt_at = None
         self.monitor.last_collected_at = timezone.now() - timedelta(minutes=2, seconds=59)
         self.monitor.save()
         with patch.object(tasks.collect_monitor_task, "delay") as delay:
@@ -1486,7 +1503,9 @@ class FlowDSTests(TestCase):
         # a long collection does not push the anchor to its finish time
         self.make_service()
         anchor = timezone.now() - timedelta(minutes=6)
-        with patch("core.tasks.nfsen.collect_batch", return_value=[]):
+        item = {"interface": "Port-channel2.1351", "upload_bytes": 10,
+                "download_bytes": 20, "total_bytes": 30}
+        with patch("core.tasks.nfsen.collect_batch", return_value=[item]):
             out = tasks.collect_monitor(self.monitor, claimed_at=anchor)
         self.assertEqual(out["last_collected_at"], anchor.isoformat())
         self.monitor.refresh_from_db()
@@ -1605,7 +1624,9 @@ class FlowDSTests(TestCase):
         with patch.object(tasks.collect_monitor_task, "delay") as delay:
             self.assertEqual(tasks.collect_due_monitors()["due"], [self.monitor.id])
         self.monitor.refresh_from_db()
-        self.assertEqual(self.monitor.last_collected_at, last + timedelta(minutes=3))
+        self.assertEqual(self.monitor.last_collect_attempt_at,
+                         last + timedelta(minutes=3))
+        self.assertEqual(self.monitor.last_collected_at, last)
         self.assertEqual(delay.call_args[0][1],
                          (last + timedelta(minutes=3)).isoformat())
 
@@ -1628,6 +1649,7 @@ class FlowDSTests(TestCase):
             self.assertEqual(tasks.collect_due_monitors()["due"], [])
         self.monitor.refresh_from_db()
         self.assertEqual(self.monitor.last_collected_at, last)
+        self.assertIsNone(self.monitor.last_collect_attempt_at)
         # next tick, broker back: dispatched at the exact due anchor
         with patch.object(tasks.collect_monitor_task, "delay") as delay:
             self.assertEqual(
@@ -1671,6 +1693,17 @@ class AuditFixTests(TestCase):
                                               api_key_enc=encrypt("k"))
         self.customer = Customer.objects.create(customer_code="C1", full_name="Ali",
                                                 email="ali@example.com", phone="09120000000")
+        # Collect rounds check NfSen /health first; healthy by default,
+        # individual gap tests override this patch.
+        self.health_ok = patch(
+            "core.nfsen.health",
+            return_value=(200, {"ok": True, "gap": False,
+                                "disk_used_percent": 10.0,
+                                "disk_critical": False,
+                                "newest_file_age_seconds": 30,
+                                "nfcapd_running": True}))
+        self.health_ok.start()
+        self.addCleanup(self.health_ok.stop)
 
     def make_service(self, **kw):
         defaults = dict(service_code="S1", server_name="srv-1",

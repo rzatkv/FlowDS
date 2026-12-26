@@ -158,7 +158,28 @@ class Monitor(TimeStamped):
     collect_interval_minutes = models.PositiveIntegerField(default=5)
     last_test_ok = models.BooleanField(null=True, blank=True)
     last_test_at = models.DateTimeField(null=True, blank=True)
+    # Anchor of the last SUCCESSFUL collection; the healthy schedule is
+    # due exactly one interval after it. A failed/degraded round never
+    # advances it, so usage is never silently counted as zero.
     last_collected_at = models.DateTimeField(null=True, blank=True)
+    # Scheduler claim / last attempt (success or failure). A degraded
+    # monitor retries one minute after its last attempt instead of
+    # waiting the full collect interval.
+    last_collect_attempt_at = models.DateTimeField(null=True, blank=True)
+    # Degraded = NfSen health gap / disk critical / nfcapd down, or the
+    # collect itself failed or returned regressed/missing rows. The
+    # admin is notified (LogEntry) only on the transition into and out
+    # of this state, never every retry tick.
+    collect_degraded = models.BooleanField(default=False)
+    degraded_since = models.DateTimeField(null=True, blank=True)
+    degraded_reason = models.TextField(blank=True)
+    # Most recent degraded window, kept after recovery so the admin can
+    # see exactly which period may be uncounted.
+    last_gap_started_at = models.DateTimeField(null=True, blank=True)
+    last_gap_ended_at = models.DateTimeField(null=True, blank=True)
+    last_health_at = models.DateTimeField(null=True, blank=True)
+    disk_used_percent = models.FloatField(null=True, blank=True)
+    disk_critical = models.BooleanField(default=False)
 
 
 class Customer(TimeStamped):
