@@ -295,7 +295,9 @@ def evaluate_alerts_now():
             if not created:
                 continue
             fired += 1
-            values = {"servername": service.server_name, "percentage": service.percent_used,
+            # %percentage% is the alert threshold itself (80), not the
+            # raw actual usage float at crossing (80.65978411663072).
+            values = {"servername": service.server_name, "percentage": alert.percent,
                       "clientname": service.customer.full_name if service.customer else ""}
             target = "limited" if alert.action == "limit" else "blocked"
             if alert.device_operation and alert.action in ("limit", "block") \

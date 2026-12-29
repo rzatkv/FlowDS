@@ -21,7 +21,11 @@ def render_template(template, values):
     """Replace every %variable% (and its common aliases) with its real value."""
     text = template or ""
     for key, value in values.items():
-        if isinstance(value, float) and value == int(value):
+        if key in ("percentage", "percent", "usage_percent") and isinstance(value, float):
+            # Never render a raw float percent (80.65978411663072):
+            # at most one decimal, no trailing zero, Latin digits.
+            value = f"{value:.1f}".rstrip("0").rstrip(".")
+        elif isinstance(value, float) and value == int(value):
             value = int(value)
         for name in [key, *ALIASES.get(key, [])]:
             text = text.replace(f"%{name}%", str(value))

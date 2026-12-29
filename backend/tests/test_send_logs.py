@@ -186,3 +186,46 @@ class AlertDedupeTests(TestCase):
         self.assertEqual(self.evaluate(100), (0, 0))     # clears: re-arms
         self.assertEqual(self.evaluate(850), (1, 1))     # crosses again: once more
         self.assertEqual(self.evaluate(850), (0, 0))
+
+
+class PercentFormatTests(TestCase):
+    def test_raw_float_percent_never_rendered(self):
+        from core.sms import render_template
+        out = render_template("%percentage% درصد", {"percentage": 80.65978411663072})
+        self.assertEqual(out, "80.7 درصد")
+        self.assertNotIn("80.659", out)
+
+    def test_whole_percent_has_no_decimal(self):
+        from core.sms import render_template
+        self.assertEqual(render_template("%percentage%", {"percentage": 80.0}), "80")
+        self.assertEqual(render_template("%percentage%", {"percentage": 80}), "80")
+
+    def test_alert_uses_threshold_not_actual_usage(self):
+        # Actual usage 85% crossing the 80% alert must say 80, not 85.
+        from core import tasks
+        from core.models import (Customer, Device, EmailTemplate, Monitor,
+                                 Service, TrafficAlert)
+        from core.crypto import encrypt
+        device = Device.objects.create(name="d", ip="10.0.0.1", username="u",
+                                       password_enc=encrypt("x"))
+        monitor = Monitor.objects.create(device_name="m", nfsen_ip="10.0.0.2",
+                                         api_key_enc=encrypt("k"))
+        customer = Customer.objects.create(customer_code="C9", full_name="Ali",
+                                           email="a@example.com", phone="09120000000")
+        Service.objects.create(
+            service_code="S9", server_name="srv-9", interface_type="Port-channel",
+            interface_name="2.1", bandwidth_mbps=100,
+            monthly_traffic_bytes=1000, used_bytes=850, device=device,
+            monitor=monitor, customer=customer)
+        template = EmailTemplate.objects.create(
+            name="w", subject="هشدار %percentage%",
+            body_html="%percentage% درصد مصرف شده است")
+        TrafficAlert.objects.create(percent=80, action="none",
+                                    email_template=template, send_email=True,
+                                    send_sms=True, enabled=True)
+        with patch("core.tasks.send_email", return_value=True) as email, \
+                patch("core.tasks.send_sms", return_value=True) as sms:
+            tasks.evaluate_alerts_now()
+        self.assertEqual(email.call_args[0][0], "هشدار 80")
+        self.assertEqual(email.call_args[0][1], "80 درصد مصرف شده است")
+        self.assertNotIn("85", sms.call_args[0][1])
