@@ -139,3 +139,50 @@ class SendLogTests(TestCase):
         LogEntry.objects.create(kind="system", actor="system", action="boot")
         r = self.client.get("/api/v1/logs/system/")
         self.assertNotIn("recipient", r.data["results"][0])
+
+
+@override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
+class AlertDedupeTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        from core.models import (Customer, Device, EmailTemplate, Monitor,
+                                 Service, TrafficAlert)
+        device = Device.objects.create(name="core1", ip="10.0.0.1", username="u",
+                                       password_enc=encrypt("secret"))
+        monitor = Monitor.objects.create(device_name="Cisco7606", nfsen_ip="10.0.0.2",
+                                         api_key_enc=encrypt("k"))
+        customer = Customer.objects.create(customer_code="C1", full_name="Ali",
+                                           email="ali@example.com", phone="09120000000")
+        self.service = Service.objects.create(
+            service_code="S1", server_name="srv-1", interface_type="Port-channel",
+            interface_name="2.1351", bandwidth_mbps=100,
+            monthly_traffic_bytes=1000, used_bytes=0, device=device,
+            monitor=monitor, customer=customer)
+        template = EmailTemplate.objects.create(
+            name="warn", subject="هشدار %percentage%", body_html="مصرف %percentage%")
+        self.alert80 = TrafficAlert.objects.create(
+            percent=80, action="none", email_template=template,
+            send_email=True, send_sms=True, enabled=True)
+        self.alert95 = TrafficAlert.objects.create(
+            percent=95, action="none", email_template=template,
+            send_email=True, send_sms=True, enabled=True)
+
+    def evaluate(self, used):
+        from core import tasks
+        self.service.used_bytes = used
+        self.service.save(update_fields=["used_bytes"])
+        with patch("core.tasks.send_email", return_value=True) as email, \
+                patch("core.tasks.send_sms", return_value=True) as sms:
+            tasks.evaluate_alerts_now()
+        return email.call_count, sms.call_count
+
+    def test_alert_email_and_sms_once_per_crossing(self):
+        self.assertEqual(self.evaluate(500), (0, 0))     # below: nothing
+        self.assertEqual(self.evaluate(850), (1, 1))     # cross 80: once
+        self.assertEqual(self.evaluate(860), (0, 0))     # still over: no spam
+        self.assertEqual(self.evaluate(870), (0, 0))     # next checks: still none
+        self.assertEqual(self.evaluate(960), (1, 1))     # higher threshold: once
+        self.assertEqual(self.evaluate(970), (0, 0))     # still over both: none
+        self.assertEqual(self.evaluate(100), (0, 0))     # clears: re-arms
+        self.assertEqual(self.evaluate(850), (1, 1))     # crosses again: once more
+        self.assertEqual(self.evaluate(850), (0, 0))

@@ -281,6 +281,14 @@ def evaluate_alerts_now():
         for service in (Service.objects.exclude(status__in=NO_COLLECT_STATUSES)
                         .select_related("device", "customer", "monitor")):
             if service.percent_used < alert.percent:
+                # Condition cleared (usage dropped / period reset /
+                # renewal): re-arm so the NEXT crossing alerts again.
+                # While usage stays at/above the threshold the existing
+                # AlertFiring row blocks every repeat check, so the
+                # alert email/SMS is sent once per crossing, never
+                # spammed on each collection cycle.
+                AlertFiring.objects.filter(
+                    alert=alert, service=service, period_key=period_key).delete()
                 continue
             _, created = AlertFiring.objects.get_or_create(
                 alert=alert, service=service, period_key=period_key)
