@@ -9,7 +9,6 @@ from datetime import timedelta
 
 import pyotp
 from django.contrib.auth import authenticate, get_user_model
-from django.core.mail import send_mail
 from django.utils import timezone
 from rest_framework import permissions, status
 from rest_framework.response import Response
@@ -17,6 +16,7 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from .common import check_otp, log, make_otp
+from .emailing import email_configured, send_email
 from .crypto import decrypt, encrypt
 from .languages import LANGUAGE_CODES
 from .messages import error_response, ok_detail
@@ -307,11 +307,8 @@ class PasswordForgotView(APIView):
                 profile = profile_of(user)
                 send_sms(profile.phone or identifier, f"کد بازیابی رمز FlowDS: {code}")
             elif user.email:
-                try:
-                    send_mail("بازیابی رمز عبور FlowDS", f"کد بازیابی رمز عبور شما: {code}",
-                              None, [user.email])
-                except Exception:
-                    pass
+                send_email("بازیابی رمز عبور FlowDS", f"کد بازیابی رمز عبور شما: {code}",
+                           [user.email])
         return Response(ok_detail(request, "code_sent_if_exists"))
 
 
@@ -511,6 +508,14 @@ class SettingsView(APIView):
             "has_sms_api_key": bool(settings.sms_api_key_enc),
             "sms_sender": settings.sms_sender,
             "sms_template": settings.sms_template,
+            "email_host": settings.email_host,
+            "email_port": settings.email_port,
+            "email_username": settings.email_username,
+            "has_email_password": bool(settings.email_password_enc),
+            "email_from_address": settings.email_from_address,
+            "email_from_name": settings.email_from_name,
+            "email_security": settings.email_security,
+            "email_timeout": settings.email_timeout,
             "language": settings.language,
             "panel_name_fa": settings.panel_name_fa,
             "panel_name_en": settings.panel_name_en,
@@ -559,6 +564,22 @@ class SettingsView(APIView):
         if "sms_provider" in request.data \
                 and request.data["sms_provider"] not in ("melipayamak", "ippanel"):
             return error_response(request, "validation_error", 400, field="sms_provider")
+        if "email_security" in request.data \
+                and request.data["email_security"] not in ("tls", "ssl", "none"):
+            return error_response(request, "validation_error", 400, field="email_security")
+        for num_field, lo, hi in (("email_port", 1, 65535), ("email_timeout", 1, 120)):
+            if num_field in request.data:
+                value = request.data[num_field]
+                if isinstance(value, bool) or not isinstance(value, int) or not lo <= value <= hi:
+                    return error_response(request, "validation_error", 400, field=num_field)
+                setattr(settings, num_field, value)
+        if "email_from_address" in request.data and request.data["email_from_address"]:
+            from django.core.validators import validate_email
+            from django.core.exceptions import ValidationError
+            try:
+                validate_email(str(request.data["email_from_address"]))
+            except ValidationError:
+                return error_response(request, "validation_error", 400, field="email_from_address")
         bool_fields = ["captcha_google_enabled", "captcha_custom_enabled",
                        "google_login_enabled", "telegram_login_enabled"]
         for field in bool_fields:
@@ -567,6 +588,8 @@ class SettingsView(APIView):
         plain = bool_fields + ["google_site_key", "google_client_id",
                                "telegram_bot_username", "sms_provider", "sms_username",
                                "sms_sender", "sms_template", "language",
+                               "email_host", "email_username", "email_from_address",
+                               "email_from_name", "email_security",
                                "panel_name_fa", "panel_name_en"]
         for field in plain:
             if field in request.data:
@@ -575,10 +598,36 @@ class SettingsView(APIView):
                     return error_response(request, "validation_error", 400, field=field)
                 setattr(settings, field, value)
         secrets_map = {"google_secret": "google_secret_enc", "telegram_bot_token": "telegram_bot_token_enc",
-                       "sms_password": "sms_password_enc", "sms_api_key": "sms_api_key_enc"}
+                       "sms_password": "sms_password_enc", "sms_api_key": "sms_api_key_enc",
+                       "email_password": "email_password_enc"}
         for field, target in secrets_map.items():
             if request.data.get(field):
                 setattr(settings, target, encrypt(str(request.data[field])))
         settings.save()
         log("admin", request.user.username, "settings update", "", request)
         return Response(self._data(settings))
+
+
+class EmailTestView(APIView):
+    """Send a test email through the saved SMTP settings (settings.edit)."""
+    required_permission = "settings.edit"
+
+    def post(self, request):
+        from .common import StaffPermission
+        if not StaffPermission().has_permission(request, self):
+            return error_response(request, "permission_denied", status.HTTP_403_FORBIDDEN)
+        recipient = str(request.data.get("to", "")).strip()
+        from django.core.exceptions import ValidationError
+        from django.core.validators import validate_email
+        try:
+            validate_email(recipient)
+        except ValidationError:
+            return error_response(request, "validation_error", 400, field="to")
+        if not email_configured():
+            return error_response(request, "email_not_configured", 400, field="email_host")
+        try:
+            send_email("FlowDS", "FlowDS test email.", [recipient], raise_on_error=True)
+        except Exception as exc:
+            return Response({"sent": False, "detail": str(exc)[:300], "error": str(exc)[:300]}, status=502)
+        log("admin", request.user.username, "email test sent", recipient, request)
+        return Response({"sent": True, **ok_detail(request, "email_test_sent")})

@@ -7,7 +7,7 @@ import { Modal } from '../shared/ui';
 import { Theme } from '../core/theme';
 import { Icon } from '../shared/icon';
 
-type SettingsTab = 'general' | 'captcha' | 'sms' | 'theme' | 'session' | 'languages' | 'connections' | 'security';
+type SettingsTab = 'general' | 'captcha' | 'sms' | 'email' | 'theme' | 'session' | 'languages' | 'connections' | 'security';
 
 function pick(obj: Record<string, unknown>, keys: string[]): unknown {
   for (const k of keys) if (obj[k] !== undefined && obj[k] !== null) return obj[k];
@@ -42,7 +42,7 @@ function asText(v: unknown): string { return typeof v === 'string' ? v : v === u
 
     </div>
     <app-modal [open]="popup() !== ''" [title]="popupTitle()"
-               [wide]="popup() === 'languages' || popup() === 'sms'"
+               [wide]="popup() === 'languages' || popup() === 'sms' || popup() === 'email'"
                (close)="closePopup()">
       @if (tab() === 'general') {
         <div class="settings-panel form-grid">
@@ -155,6 +155,72 @@ function asText(v: unknown): string { return typeof v === 'string' ? v : v === u
             <textarea #smsTemplate class="input" rows="4" [(ngModel)]="form.sms_template" name="sms_template"
                       [placeholder]="i18n.t('متن پیامک با متغیرهای بالا', 'SMS text using the variables above')"></textarea>
             <span class="muted">{{ i18n.t('متغیرها هنگام ارسال با نام سرور، درصد مصرف و نام مشتری جایگزین می‌شوند.', 'Variables are replaced with the server name, usage percent and client name when sending.') }}</span>
+          </div>
+        </div>
+      }
+
+      @if (tab() === 'email') {
+        <div class="settings-panel settings-stack">
+          <div class="form-grid">
+            <div class="field">
+              <label>{{ i18n.t('نشانی سرور ایمیل', 'Email server host') }}</label>
+              <input class="input mono" dir="ltr" [(ngModel)]="form.email_host" name="email_host" autocomplete="off"
+                     placeholder="mail.example.com">
+            </div>
+            <div class="field">
+              <label>{{ i18n.t('پورت', 'Port') }}</label>
+              <input class="input" type="number" min="1" max="65535" step="1" dir="ltr"
+                     [(ngModel)]="form.email_port" name="email_port">
+            </div>
+            <div class="field">
+              <label>{{ i18n.t('نام کاربری', 'Username') }}</label>
+              <input class="input mono" dir="ltr" [(ngModel)]="form.email_username" name="email_username" autocomplete="off">
+            </div>
+            <div class="field">
+              <label>{{ i18n.t('رمز عبور', 'Password') }}</label>
+              <input class="input" dir="ltr" type="password" [(ngModel)]="form.email_password" name="email_password"
+                     autocomplete="new-password"
+                     [placeholder]="secretSaved.email ? i18n.t('ذخیره شده است؛ برای تغییر مقدار جدید وارد کنید', 'Saved; enter a new value to change it') : ''">
+            </div>
+            <div class="field">
+              <label>{{ i18n.t('آدرس فرستنده', 'Sender address') }}</label>
+              <input class="input mono" dir="ltr" type="email" [(ngModel)]="form.email_from_address"
+                     name="email_from_address" autocomplete="off" placeholder="noreply@example.com">
+            </div>
+            <div class="field">
+              <label>{{ i18n.t('نام فرستنده', 'Sender name') }}</label>
+              <input class="input" [(ngModel)]="form.email_from_name" name="email_from_name" autocomplete="off">
+            </div>
+            <div class="field">
+              <label>{{ i18n.t('امنیت اتصال', 'Connection security') }}</label>
+              <select class="input" [(ngModel)]="form.email_security" name="email_security">
+                <option value="tls">TLS</option>
+                <option value="ssl">SSL</option>
+                <option value="none">{{ i18n.t('بدون رمزنگاری', 'None') }}</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>{{ i18n.t('مهلت اتصال (ثانیه)', 'Timeout (seconds)') }}</label>
+              <input class="input" type="number" min="1" max="120" step="1" dir="ltr"
+                     [(ngModel)]="form.email_timeout" name="email_timeout">
+            </div>
+          </div>
+          <span class="muted">{{ i18n.t('بازیابی رمز عبور و اعلان‌های ایمیلی ترافیک از همین تنظیمات ارسال می‌شوند. تا وقتی نشانی سرور خالی است، تنظیمات ایمیلی پنل فعال نیست.', 'Password recovery and traffic alert emails are sent with these settings. While the server host is empty, panel email settings are inactive.') }}</span>
+          <div class="settings-section">
+            <div class="form-grid">
+              <div class="field">
+                <label>{{ i18n.t('ایمیل آزمایشی', 'Test email') }}</label>
+                <input class="input mono" dir="ltr" type="email" [(ngModel)]="testEmailTo" name="test_email_to"
+                       autocomplete="off" placeholder="you@example.com">
+              </div>
+              <div class="field" style="justify-content:flex-end">
+                <button type="button" class="btn btn-ghost" [disabled]="testBusy() || !testEmailTo.trim()"
+                        (click)="sendTestEmail()">
+                  <app-icon name="mail-send" [size]="17" />{{ i18n.t('ارسال آزمایشی', 'Send test') }}
+                </button>
+              </div>
+            </div>
+            @if (testResult()) { <p class="muted" dir="auto">{{ testResult() }}</p> }
           </div>
         </div>
       }
@@ -445,6 +511,7 @@ export class SettingsPage implements OnInit {
     { id: 'general', icon: 'globe', fa: 'عمومی', en: 'General', descFa: 'نام پنل و زبان', descEn: 'Panel name and language' },
     { id: 'captcha', icon: 'shield', fa: 'کپچا', en: 'Captcha', descFa: 'کپچای گوگل و سفارشی', descEn: 'Google and custom captcha' },
     { id: 'sms', icon: 'sms', fa: 'پیامک', en: 'SMS', descFa: 'ارائه‌دهنده و قالب پیامک', descEn: 'SMS provider and template' },
+    { id: 'email', icon: 'email', fa: 'ایمیل', en: 'Email', descFa: 'سرور ارسال و فرستنده ایمیل', descEn: 'Email server and sender' },
     { id: 'connections', icon: 'network', fa: 'اتصال‌ها', en: 'Connections', descFa: 'ورود با گوگل و تلگرام', descEn: 'Google and Telegram sign-in' },
     { id: 'theme', icon: 'palette', fa: 'تم', en: 'Theme', descFa: 'حالت نمایش و رنگ تم', descEn: 'Display mode and theme color' },
     { id: 'session', icon: 'lock', fa: 'نشست', en: 'Session', descFa: 'مدت نشست پرسنل', descEn: 'Staff session duration' },
@@ -462,7 +529,7 @@ export class SettingsPage implements OnInit {
   loading = signal(true);
   busy = signal(false);
   errors = signal<Record<string, string[]>>({});
-  secretSaved = { google: false, smsPassword: false, smsApiKey: false, telegram: false };
+  secretSaved = { google: false, smsPassword: false, smsApiKey: false, telegram: false, email: false };
   editLang: Lang = 'fa';
   langSearch = '';
   langPage = signal(1);
@@ -478,7 +545,12 @@ export class SettingsPage implements OnInit {
     google_login_enabled: false, google_client_id: '',
     telegram_login_enabled: false, telegram_bot_username: '', telegram_bot_token: '',
     terminal_enabled: true, terminal_device_ids: [] as number[],
+    email_host: '', email_port: 587, email_username: '', email_password: '',
+    email_from_address: '', email_from_name: '', email_security: 'tls', email_timeout: 15,
   };
+  testEmailTo = '';
+  testBusy = signal(false);
+  testResult = signal('');
 
   ngOnInit(): void {
     this.api.get<Record<string, unknown>>('settings/').subscribe({
@@ -509,18 +581,30 @@ export class SettingsPage implements OnInit {
     this.form.google_client_id = asText(pick(s, ['google_client_id']));
     this.form.telegram_login_enabled = asBool(pick(s, ['telegram_login_enabled']));
     this.form.telegram_bot_username = asText(pick(s, ['telegram_bot_username']));
+    this.form.email_host = asText(pick(s, ['email_host']));
+    const emailPort = Number(pick(s, ['email_port']));
+    if (Number.isFinite(emailPort) && emailPort > 0) this.form.email_port = emailPort;
+    this.form.email_username = asText(pick(s, ['email_username']));
+    this.form.email_from_address = asText(pick(s, ['email_from_address']));
+    this.form.email_from_name = asText(pick(s, ['email_from_name']));
+    const emailSecurity = asText(pick(s, ['email_security']));
+    this.form.email_security = ['tls', 'ssl', 'none'].includes(emailSecurity) ? emailSecurity : 'tls';
+    const emailTimeout = Number(pick(s, ['email_timeout']));
+    if (Number.isFinite(emailTimeout) && emailTimeout > 0) this.form.email_timeout = emailTimeout;
     this.form.terminal_enabled = pick(s, ['terminal_enabled']) === undefined ? true : asBool(pick(s, ['terminal_enabled']));
     const termIds = pick(s, ['terminal_device_ids']);
     this.form.terminal_device_ids = Array.isArray(termIds) ? termIds.filter((x): x is number => typeof x === 'number') : [];
     this.secretSaved.telegram = asBool(pick(s, ['has_telegram_bot_token', 'telegram_bot_token_set']));
     this.secretSaved.google = asBool(pick(s, ['google_captcha_secret_set', 'has_google_secret', 'has_google_captcha_secret']));
     this.secretSaved.smsPassword = asBool(pick(s, ['sms_password_set', 'has_sms_password']));
+    this.secretSaved.email = asBool(pick(s, ['has_email_password', 'email_password_set']));
     this.secretSaved.smsApiKey = asBool(pick(s, ['sms_api_key_set', 'has_sms_api_key']));
     // Write-only secrets are never populated from the server.
     this.form.google_captcha_secret = '';
     this.form.telegram_bot_token = '';
     this.form.sms_password = '';
     this.form.sms_api_key = '';
+    this.form.email_password = '';
   }
 
   setLanguage(value: string): void {
@@ -600,6 +684,22 @@ export class SettingsPage implements OnInit {
       : [...this.form.terminal_device_ids, id];
   }
 
+  sendTestEmail(): void {
+    if (this.testBusy() || !this.testEmailTo.trim()) return;
+    this.testBusy.set(true); this.testResult.set('');
+    this.api.post<{ sent?: boolean; detail?: string; error?: string }>(
+      'settings/email/test/', { to: this.testEmailTo.trim() }, false).subscribe({
+      next: (r) => {
+        this.testBusy.set(false);
+        this.testResult.set(r?.detail ?? this.i18n.t('ایمیل آزمایشی ارسال شد.', 'Test email sent.'));
+      },
+      error: (e: ApiError) => {
+        this.testBusy.set(false);
+        this.testResult.set(e.detail || this.i18n.t('ارسال ایمیل آزمایشی ناموفق بود.', 'Test email failed.'));
+      },
+    });
+  }
+
   save(): void {
     if (this.busy()) return;
     this.busy.set(true); this.errors.set({});
@@ -621,6 +721,13 @@ export class SettingsPage implements OnInit {
       sms_template: this.form.sms_template,
       terminal_enabled: this.form.terminal_enabled,
       terminal_device_ids: this.form.terminal_device_ids,
+      email_host: this.form.email_host.trim(),
+      email_port: Math.min(65535, Math.max(1, Math.round(this.form.email_port || 587))),
+      email_username: this.form.email_username.trim(),
+      email_from_address: this.form.email_from_address.trim(),
+      email_from_name: this.form.email_from_name.trim(),
+      email_security: this.form.email_security,
+      email_timeout: Math.min(120, Math.max(1, Math.round(this.form.email_timeout || 15))),
       session_hours: Math.min(720, Math.max(1, Math.round(this.form.session_duration_hours || 24))),
     };
     // Only non-empty secret fields are sent, so saved secrets stay untouched.
@@ -628,6 +735,7 @@ export class SettingsPage implements OnInit {
     if (this.form.telegram_bot_token) body['telegram_bot_token'] = this.form.telegram_bot_token;
     if (this.form.sms_password) body['sms_password'] = this.form.sms_password;
     if (this.form.sms_api_key) body['sms_api_key'] = this.form.sms_api_key;
+    if (this.form.email_password) body['email_password'] = this.form.email_password;
     this.api.patch<Record<string, unknown>>('settings/', body).subscribe({
       next: (s) => {
         this.busy.set(false);

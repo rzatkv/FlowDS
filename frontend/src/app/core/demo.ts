@@ -47,6 +47,8 @@ const settings: Record<string, unknown> = {
   has_sms_api_key: false, sms_sender: '3000505',
   sms_template: 'مشتری گرامی، ترافیک سرویس شما به %percent% درصد رسید.',
   language: 'fa', panel_name_fa: 'FlowDS', panel_name_en: 'FlowDS',
+  email_host: '', email_port: 587, email_username: '', has_email_password: false,
+  email_from_address: '', email_from_name: '', email_security: 'tls', email_timeout: 15,
   session_hours: 168, terminal_enabled: true, terminal_device_ids: [1, 2],
 };
 
@@ -438,8 +440,18 @@ function handle(method: string, path: string, params: URLSearchParams, body: Rec
   }
   const login = { access: 'demo-access-token', refresh: 'demo-refresh-token', user };
 
+  if (seg === 'settings/email/test') {
+    // Demo never sends a real email.
+    return settings['email_host']
+      ? { sent: true, detail: 'Test email sent.' }
+      : { sent: false, detail: 'Email settings are not configured' };
+  }
   if (seg === 'settings') {
-    if (method === 'PATCH') Object.assign(settings, body);
+    if (method === 'PATCH') {
+      const { email_password, ...rest } = body;
+      Object.assign(settings, rest);
+      if (email_password) settings['has_email_password'] = true;
+    }
     return settings;
   }
   if (seg.startsWith('i18n/')) return { overrides: {} };
@@ -469,6 +481,12 @@ function handle(method: string, path: string, params: URLSearchParams, body: Rec
       top_daily: card(sorted[1]), lowest_daily: card(sorted[sorted.length - 2]),
       top_buyer: { name: String(purchases[5]['server_name']), bytes: Number(purchases[5]['bytes']) },
     };
+  }
+  if (seg === 'stats/db-size') {
+    return { retention: { raw_days: 14, hourly_days: 400, daily: 'forever' },
+      tables: { raw_samples: { rows: 6720, bytes: 1048576 }, hourly_usage: { rows: 960, bytes: 131072 },
+        daily_usage: { rows: 120, bytes: 32768 } },
+      traffic_tables_bytes: 1212416, oldest_daily: '2025-01-01', verified_days: 120 };
   }
   if (seg === 'stats/charts' || seg === 'charts') return chart(params.get('kind') ?? 'total');
   if (seg === 'permissions/catalog') {

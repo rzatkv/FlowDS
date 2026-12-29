@@ -57,6 +57,16 @@ class SystemSettings(models.Model):
     sms_api_key_enc = models.TextField(blank=True)
     sms_sender = models.CharField(max_length=64, blank=True)
     sms_template = models.TextField(blank=True)
+    # Email (SMTP) settings; password encrypted at rest like SMS secrets.
+    email_host = models.CharField(max_length=255, blank=True)
+    email_port = models.PositiveIntegerField(default=587)
+    email_username = models.CharField(max_length=255, blank=True)
+    email_password_enc = models.TextField(blank=True)
+    email_from_address = models.EmailField(blank=True)
+    email_from_name = models.CharField(max_length=255, blank=True)
+    email_security = models.CharField(max_length=8, choices=[("tls", "tls"), ("ssl", "ssl"), ("none", "none")],
+                                      default="tls")
+    email_timeout = models.PositiveSmallIntegerField(default=15)
     language = models.CharField(max_length=8, choices=LANGUAGE_CHOICES, default="fa")
     # Staff session lifetime in hours (1..720); refresh-token lifetime for new logins.
     session_hours = models.PositiveSmallIntegerField(default=168)
@@ -269,6 +279,53 @@ class TrafficSample(models.Model):
     # 0 = legacy sample written before accumulation existed.
     used_bytes = models.BigIntegerField(default=0)
     sampled_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["service", "sampled_at"],
+                                name="sample_service_time_idx")]
+
+
+class TrafficHourlyUsage(models.Model):
+    """One hour of consumed bytes per service (rollup of raw samples).
+
+    Retention: hourly rows are kept 400 days, then pruned ONLY after the
+    daily row for that day is verified. Consumption totals are never
+    lost — only granularity compacts (raw -> hourly -> daily forever;
+    monthly/yearly are derived from daily)."""
+    service = models.ForeignKey(Service, on_delete=models.CASCADE,
+                                related_name="hourly_usage")
+    hour_start = models.DateTimeField(db_index=True)
+    delta_bytes = models.BigIntegerField(default=0)
+    end_used_bytes = models.BigIntegerField(default=0)
+    samples_count = models.IntegerField(default=0)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(
+            fields=["service", "hour_start"], name="hourly_service_hour_uniq")]
+        indexes = [models.Index(fields=["service", "hour_start"],
+                                name="hourly_service_hour_idx")]
+
+
+class TrafficDailyUsage(models.Model):
+    """One day of consumed bytes per service. Kept FOREVER.
+
+    Raw samples for a day may be pruned only after this row exists with
+    verified=True and its delta equals the sample-derived daily delta
+    exactly (byte for byte, no rounding)."""
+    service = models.ForeignKey(Service, on_delete=models.CASCADE,
+                                related_name="daily_usage")
+    day = models.DateField(db_index=True)
+    delta_bytes = models.BigIntegerField(default=0)
+    end_used_bytes = models.BigIntegerField(default=0)
+    samples_count = models.IntegerField(default=0)
+    verified = models.BooleanField(default=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(
+            fields=["service", "day"], name="daily_service_day_uniq")]
+        indexes = [models.Index(fields=["service", "day"],
+                                name="daily_service_day_idx")]
 
 
 class ServicePeriodArchive(models.Model):

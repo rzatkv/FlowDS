@@ -4,7 +4,6 @@ from datetime import datetime, time, timedelta
 
 from celery import shared_task
 from django.core.cache import cache
-from django.core.mail import send_mail
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -14,6 +13,7 @@ from .models import AlertFiring, Monitor, Service, SystemSettings, TrafficAlert,
 from .monitor_health import evaluate_health, mark_degraded, mark_recovered
 from .periods import (NO_COLLECT_STATUSES, anchor_date, jalali_month_start,
                       process_service_periods, reset_traffic)
+from .emailing import send_email
 from .sms import render_template, send_sms
 
 logger = logging.getLogger(__name__)
@@ -313,11 +313,8 @@ def evaluate_alerts_now():
             if alert.send_email and alert.email_template and service.customer and service.customer.email:
                 subject = render_template(alert.email_template.subject, values)
                 body = render_template(alert.email_template.body_html, values)
-                try:
-                    send_mail(subject or "FlowDS", body, None, [service.customer.email],
-                              html_message=body)
-                except Exception as exc:
-                    logger.warning("alert email failed: %s", exc)
+                send_email(subject or "FlowDS", body, [service.customer.email],
+                           html_message=body)
             if alert.send_sms and service.customer and service.customer.phone:
                 text = render_template(settings.sms_template, values)
                 send_sms(service.customer.phone, text)
@@ -328,3 +325,11 @@ def evaluate_alerts_now():
 @shared_task(soft_time_limit=1740, time_limit=1800)
 def evaluate_alerts():
     return evaluate_alerts_now()
+
+
+@shared_task(soft_time_limit=1740, time_limit=1800)
+def rollup_traffic_task():
+    """Daily 03:30 Tehran: compact raw samples -> hourly/daily, prune
+    only verified days. Consumption totals are never deleted."""
+    from .rollup import rollup_and_prune
+    return rollup_and_prune()
