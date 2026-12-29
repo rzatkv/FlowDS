@@ -141,12 +141,15 @@ Object.assign(services[9], {
   starts_at: daysAgo(70), ends_at: daysAgo(10), expiry_blocked: true,
 });
 
-const purchases: Row[] = services.slice(0, 6).map((s, i) => ({
-  id: i + 1, service: s.id, service_code: s['service_code'], server_name: s['server_name'],
-  customer: s['customer_name'], bytes: (i + 1) * 10 * GiB,
-  added_by: 'demo', source: i % 2 ? 'api' : 'panel',
-  created_at: daysAgo(i + 1, 3), applied_at: daysAgo(i + 1, 3),
-}));
+const purchases: Row[] = Array.from({ length: 45 }, (_, i) => {
+  const s = services[i % services.length];
+  return {
+    id: i + 1, service: s.id, service_code: s['service_code'], server_name: s['server_name'],
+    customer: s['customer_name'], bytes: ((i % 6) + 1) * 10 * GiB,
+    added_by: 'demo', source: i % 2 ? 'api' : 'panel',
+    created_at: daysAgo(i + 1, 3), applied_at: daysAgo(i + 1, 3),
+  };
+});
 
 const alerts: Row[] = [
   { id: 1, percent: 80, action: 'none', device_operation: false, email_template: 1, send_email: true, send_sms: true, enabled: true },

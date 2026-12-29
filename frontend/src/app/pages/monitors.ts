@@ -472,12 +472,20 @@ export class MonitorsPage {
         <option value="-bytes">{{ i18n.t('بیشترین حجم', 'Largest volume') }}</option>
         <option value="bytes">{{ i18n.t('کمترین حجم', 'Smallest volume') }}</option>
       </select>
+      <select class="input" [(ngModel)]="pageSize" (ngModelChange)="onFilterChange(true)"
+              [attr.aria-label]="i18n.t('تعداد در صفحه', 'Per page')">
+        <option [ngValue]="10">10</option>
+        <option [ngValue]="20">20</option>
+        <option [ngValue]="50">50</option>
+        <option [ngValue]="100">100</option>
+      </select>
       <button type="button" class="btn icon-btn" (click)="load()" [attr.aria-label]="i18n.t('بازنشانی', 'Refresh')">
         <app-icon name="refresh" [size]="19" />
       </button>
     </div>
 
     <div class="table-wrap">
+      <div class="purchases-scroll">
       <table class="tbl">
         <thead><tr>
           <th>{{ i18n.t('سرویس', 'Service') }}</th>
@@ -505,10 +513,15 @@ export class MonitorsPage {
           }
         </tbody>
       </table>
-      <app-pager [page]="page()" [count]="count()" [pageSize]="20" (pageChange)="goPage($event)" />
+      </div>
+      <app-pager [page]="page()" [count]="count()" [pageSize]="pageSize" (pageChange)="goPage($event)" />
     </div>
   </div>
   `,
+  styles: [`
+    .purchases-scroll{max-height:min(58dvh,620px);overflow:auto;overscroll-behavior:contain}
+    .purchases-scroll thead th{position:sticky;top:0;z-index:2}
+  `],
 })
 export class PurchasesPage {
   i18n = inject(I18n);
@@ -525,6 +538,7 @@ export class PurchasesPage {
   dateTo = '';
   sourceFilter = '';
   ordering = '-created_at';
+  pageSize = 20;
   private filterTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() { this.load(); }
@@ -539,7 +553,7 @@ export class PurchasesPage {
     this.api.get<Paged<Purchase>>('traffic-purchases/', {
       search: this.search, service: this.serviceFilter, customer: this.customerFilter,
       date_from: this.dateFrom, date_to: this.dateTo, source: this.sourceFilter,
-      page: this.page(), page_size: 20, ordering: this.ordering,
+      page: this.page(), page_size: this.pageSize, ordering: this.ordering,
     }).subscribe({
       next: (res) => { this.purchases.set(res.results); this.count.set(res.count); this.loading.set(false); },
       error: () => { this.purchases.set([]); this.count.set(0); this.loading.set(false); },
@@ -585,6 +599,18 @@ export class PurchasesPage {
         </section>
       }
     </div>
+    @if (dbSize(); as db) {
+      <section class="card" style="margin-bottom:18px;padding:16px 18px">
+        <p style="margin:0 0 6px;font-weight:800">{{ i18n.t('حجم دیتابیس و نگهداری مصرف', 'Database size and usage retention') }}</p>
+        <p class="muted" style="margin:0 0 10px">{{ i18n.t('مصرف‌های قدیمی هرگز پاک نمی‌شوند: نمونه خام 14 روز، ساعتی 400 روز و روزانه برای همیشه نگه داشته می‌شود؛ ماهانه و سالانه از روزانه ساخته می‌شود و پاک‌سازی فقط بعد از تأیید دقیق مجموع انجام می‌شود.', 'Old consumption is never deleted: raw samples 14 days, hourly 400 days, daily forever; monthly/yearly derive from daily and pruning happens only after exact verification.') }}</p>
+        <p class="muted" style="margin:0">
+          {{ i18n.t('نمونه خام', 'Raw samples') }}: <bdi dir="ltr">{{ db.tables['raw_samples']?.rows ?? 0 }}</bdi> ·
+          {{ i18n.t('ساعتی', 'Hourly') }}: <bdi dir="ltr">{{ db.tables['hourly_usage']?.rows ?? 0 }}</bdi> ·
+          {{ i18n.t('روزانه', 'Daily') }}: <bdi dir="ltr">{{ db.tables['daily_usage']?.rows ?? 0 }}</bdi> ·
+          {{ i18n.t('حجم جدول‌های ترافیک', 'Traffic tables size') }}: <bdi dir="ltr">{{ i18n.bytes(db.traffic_tables_bytes) }}</bdi>
+        </p>
+      </section>
+    }
     @if (!cards() && !cardsLoading()) {
       <div class="card empty" style="margin-bottom:18px">{{ i18n.d('noData') }}</div>
     }
@@ -626,6 +652,7 @@ export class StatsPage {
   ];
 
   cards = signal<StatsCards | null>(null);
+  dbSize = signal<{ tables: Record<string, { rows: number; bytes: number }>; traffic_tables_bytes: number } | null>(null);
   cardsLoading = signal(false);
   totalChart = signal<ChartState>({ data: EMPTY_CHART, range: '30d', kind: 'area' });
   dailyChart = signal<ChartState>({ data: EMPTY_CHART, range: '30d', kind: 'bar' });
@@ -645,6 +672,9 @@ export class StatsPage {
   }
   loadCards(silent = false): void {
     if (!silent) this.cardsLoading.set(true);
+    this.api.get<{ tables: Record<string, { rows: number; bytes: number }>; traffic_tables_bytes: number }>('stats/db-size/').subscribe({
+      next: (res) => this.dbSize.set(res), error: () => this.dbSize.set(null),
+    });
     this.api.get<StatsCards>('stats/cards/').subscribe({
       next: (res) => { this.cards.set(res); this.cardsLoading.set(false); },
       error: () => { this.cards.set(null); this.cardsLoading.set(false); },
