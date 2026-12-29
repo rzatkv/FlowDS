@@ -529,6 +529,8 @@ export const KO: Record<string, string> = {
   'Device Terminal Logs': '장치 터미널 로그',
   'Web Service Logs': '웹 서비스 로그',
   'Admin Activity Logs': '관리자 활동 로그',
+  'Email Send Logs': '이메일 발송 로그',
+  'SMS Send Logs': 'SMS 발송 로그',
   'Staff Management': '직원 관리',
   'Staff': '직원',
   'Staff Access Roles': '직원 접근 역할',

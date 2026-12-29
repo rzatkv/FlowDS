@@ -10,7 +10,7 @@ import { MonitorControlPage } from './pages/monitor-control';
 import { CustomerControlPage, CustomerTrafficPage, CustomersPage } from './pages/customers';
 import { ServiceControlPage, ServiceTrafficPage, ServicesPage } from './pages/services';
 import { ApiDocsPage, ApiKeysPage, ApiRolesPage } from './pages/apis';
-import { AdminLogsPage, ApiLogsPage, SystemLogsPage, TerminalLogsPage } from './pages/logs';
+import { AdminLogsPage, ApiLogsPage, EmailLogsPage, SmsLogsPage, SystemLogsPage, TerminalLogsPage } from './pages/logs';
 import { StaffPage, StaffRolesPage } from './pages/staff';
 import { ProfilePage, SettingsPage } from './pages/settings';
 import { AboutPage, HelpPage } from './pages/help';
@@ -54,6 +54,8 @@ export const routes: Routes = [
       { path: 'logs/terminal', component: TerminalLogsPage },
       { path: 'logs/api', component: ApiLogsPage },
       { path: 'logs/admin', component: AdminLogsPage },
+      { path: 'logs/email', component: EmailLogsPage },
+      { path: 'logs/sms', component: SmsLogsPage },
       { path: 'staff', component: StaffPage },
       { path: 'staff/roles', component: StaffRolesPage },
       { path: 'settings', component: SettingsPage },

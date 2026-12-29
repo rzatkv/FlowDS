@@ -15,6 +15,9 @@ const COLUMN_DEFS: Column[] = [
   { key: 'level', fa: 'سطح', en: 'Level' },
   { key: 'username', fa: 'کاربر', en: 'User' },
   { key: 'actor', fa: 'انجام‌دهنده', en: 'Actor' },
+  { key: 'recipient', fa: 'گیرنده', en: 'Recipient' },
+  { key: 'result', fa: 'نتیجه', en: 'Result' },
+  { key: 'detail', fa: 'جزئیات', en: 'Details' },
   { key: 'device', fa: 'دستگاه', en: 'Device' },
   { key: 'device_name', fa: 'دستگاه', en: 'Device' },
   { key: 'action', fa: 'عملیات', en: 'Action' },
@@ -83,6 +86,9 @@ const COLUMN_DEFS: Column[] = [
                     @else if (col.key === 'level') {
                       <span class="badge" [class.bad]="isBadLevel(row)" [class.warn]="isWarnLevel(row)" [class.ok]="!isBadLevel(row) && !isWarnLevel(row)">{{ levelLabel(row) }}</span>
                     }
+                    @else if (col.key === 'result') {
+                      <span class="badge" [class.ok]="text(row, col.key) === 'success'" [class.bad]="text(row, col.key) === 'failure'">{{ text(row, col.key) === 'success' ? i18n.t('موفق', 'Success') : i18n.t('ناموفق', 'Failed') }}</span>
+                    }
                     @else if (col.key === 'status_code') {
                       <span class="badge" [class.ok]="statusClass(row) === 'ok'" [class.warn]="statusClass(row) === 'warn'" [class.bad]="statusClass(row) === 'bad'">{{ i18n.num(text(row, col.key)) }}</span>
                     }
@@ -149,9 +155,12 @@ export class LogsPageBase implements OnInit {
   columns(): Column[] {
     const first = this.rows()[0];
     if (!first) return [];
-    const present = COLUMN_DEFS.filter((c) => c.key in first && first[c.key] !== null && first[c.key] !== undefined);
+    let present = COLUMN_DEFS.filter((c) => c.key in first && first[c.key] !== null && first[c.key] !== undefined);
+    if ('recipient' in first) {
+      present = present.filter((c) => ['created_at', 'recipient', 'result', 'detail'].includes(c.key));
+    }
     // Always show a message-like column even if the payload uses another name.
-    if (!present.some((c) => c.key === 'message' || c.key === 'action' || c.key === 'command')) {
+    if (!('recipient' in first) && !present.some((c) => c.key === 'message' || c.key === 'action' || c.key === 'command')) {
       present.push({ key: 'message', fa: 'پیام', en: 'Message' });
     }
     if (!present.some((c) => c.key === 'created_at')) {
@@ -226,3 +235,15 @@ export class ApiLogsPage {}
   template: `<app-logs-page endpoint="logs/admin/" titleKey="logsAdmin" icon="logs-admin" filterKind="level" />`,
 })
 export class AdminLogsPage {}
+
+@Component({
+  selector: 'app-email-logs-page', standalone: true, imports: [LogsPageBase],
+  template: `<app-logs-page endpoint="logs/email/" titleKey="logsEmail" icon="email" filterKind="" />`,
+})
+export class EmailLogsPage {}
+
+@Component({
+  selector: 'app-sms-logs-page', standalone: true, imports: [LogsPageBase],
+  template: `<app-logs-page endpoint="logs/sms/" titleKey="logsSms" icon="sms" filterKind="" />`,
+})
+export class SmsLogsPage {}

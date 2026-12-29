@@ -56,6 +56,8 @@ export const DICT: Record<string, { fa: string; en: string }> = {
   logsTerminal: { fa: 'لاگ‌های ترمینال دستگاه‌ها', en: 'Device Terminal Logs' },
   logsApi: { fa: 'لاگ‌های وب‌سرویس', en: 'Web Service Logs' },
   logsAdmin: { fa: 'لاگ‌های کارهای ادمین‌ها', en: 'Admin Activity Logs' },
+  logsEmail: { fa: 'لاگ ارسال ایمیل', en: 'Email Send Logs' },
+  logsSms: { fa: 'لاگ ارسال پیامک', en: 'SMS Send Logs' },
   staffMenu: { fa: 'مدیریت پرسنل', en: 'Staff Management' },
   staff: { fa: 'پرسنل', en: 'Staff' },
   staffRoles: { fa: 'نقش‌های دسترسی پرسنل', en: 'Staff Access Roles' },

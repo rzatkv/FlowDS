@@ -146,6 +146,8 @@ urlpatterns = [
     path("logs/terminal/", views_main.LogsView.as_view(kind="terminal")),
     path("logs/api/", views_main.LogsView.as_view(kind="api")),
     path("logs/admin/", views_main.LogsView.as_view(kind="admin")),
+    path("logs/email/", views_main.LogsView.as_view(kind="email")),
+    path("logs/sms/", views_main.LogsView.as_view(kind="sms")),
     path("reports/customers/", views_main.CustomersReportView.as_view()),
     path("reports/services/", views_main.ServicesReportView.as_view()),
     path("reports/api-docs/", views_main.ApiDocsPdfView.as_view()),

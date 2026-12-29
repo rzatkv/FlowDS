@@ -529,6 +529,8 @@ export const RU: Record<string, string> = {
   'Device Terminal Logs': 'Журналы терминалов устройств',
   'Web Service Logs': 'Журналы веб-службы',
   'Admin Activity Logs': 'Журналы действий администраторов',
+  'Email Send Logs': 'Журналы отправки электронной почты',
+  'SMS Send Logs': 'Журналы отправки SMS',
   'Staff Management': 'Управление персоналом',
   'Staff': 'Персонал',
   'Staff Access Roles': 'Роли доступа персонала',

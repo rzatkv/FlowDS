@@ -12,6 +12,7 @@ from django.core.mail.backends.smtp import EmailBackend as SmtpEmailBackend
 
 from .crypto import decrypt
 from .models import SystemSettings
+from .sendlog import log_send
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +22,7 @@ def email_configured(settings=None):
     return bool((settings.email_host or "").strip())
 
 
-def send_email(subject, body, recipients, html_message=None, raise_on_error=False):
+def send_email(subject, body, recipients, html_message=None, raise_on_error=False, source="notification"):
     """Send one email; returns True on success, False on failure."""
     recipients = [r for r in (recipients or []) if r]
     if not recipients:
@@ -30,6 +31,8 @@ def send_email(subject, body, recipients, html_message=None, raise_on_error=Fals
         settings = SystemSettings.load()
         if not email_configured(settings):
             send_mail(subject, body, None, recipients, html_message=html_message)
+            log_send("email", ", ".join(recipients), True,
+                     f"source={source} subject={subject}")
             return True
         # Instantiate the SMTP backend directly: settings define MAILERS,
         # and get_connection(backend=...) is not supported with MAILERS.
@@ -56,8 +59,12 @@ def send_email(subject, body, recipients, html_message=None, raise_on_error=Fals
             message.content_subtype = "html"
             message.body = html_message
         message.send(fail_silently=False)
+        log_send("email", ", ".join(recipients), True,
+                 f"source={source} subject={subject}")
         return True
     except Exception as exc:
+        log_send("email", ", ".join(recipients), False,
+                 f"source={source} subject={subject} error={str(exc)[:300]}")
         if raise_on_error:
             raise
         logger.warning("email send failed: %s", exc)

@@ -314,10 +314,10 @@ def evaluate_alerts_now():
                 subject = render_template(alert.email_template.subject, values)
                 body = render_template(alert.email_template.body_html, values)
                 send_email(subject or "FlowDS", body, [service.customer.email],
-                           html_message=body)
+                           html_message=body, source="traffic_alert")
             if alert.send_sms and service.customer and service.customer.phone:
                 text = render_template(settings.sms_template, values)
-                send_sms(service.customer.phone, text)
+                send_sms(service.customer.phone, text, source="traffic_alert")
             log("system", "system", f"traffic alert {alert.percent}%", service.server_name)
     return {"fired": fired}
 

@@ -529,6 +529,8 @@ export const FR: Record<string, string> = {
   'Device Terminal Logs': 'Journaux des terminaux d’appareils',
   'Web Service Logs': 'Journaux du service web',
   'Admin Activity Logs': 'Journaux d’activité des administrateurs',
+  'Email Send Logs': 'Journaux d’envoi d’e-mails',
+  'SMS Send Logs': 'Journaux d’envoi de SMS',
   'Staff Management': 'Gestion du personnel',
   'Staff': 'Personnel',
   'Staff Access Roles': 'Rôles d’accès du personnel',

@@ -46,6 +46,8 @@ const MENU: (MenuItem | MenuGroup)[] = [
     { path: '/logs/terminal', icon: 'logs-terminal', key: 'logsTerminal' },
     { path: '/logs/api', icon: 'logs-api', key: 'logsApi' },
     { path: '/logs/admin', icon: 'logs-admin', key: 'logsAdmin' },
+    { path: '/logs/email', icon: 'email', key: 'logsEmail' },
+    { path: '/logs/sms', icon: 'sms', key: 'logsSms' },
   ]},
   { icon: 'staff', key: 'staffMenu', items: [
     { path: '/staff', icon: 'staff', key: 'staff' },

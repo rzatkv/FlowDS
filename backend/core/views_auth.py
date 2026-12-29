@@ -197,7 +197,7 @@ class PhoneRequestView(APIView):
         profile = StaffProfile.objects.filter(phone=phone, user__is_active=True).first() if phone else None
         if profile:
             code = make_otp(phone, "phone_login")
-            send_sms(phone, f"کد ورود FlowDS: {code}")
+            send_sms(phone, f"کد ورود FlowDS: {code}", source="phone_login")
         return Response(ok_detail(request, "code_sent_if_phone_registered"))
 
 
@@ -305,10 +305,10 @@ class PasswordForgotView(APIView):
             code = make_otp(identifier, "password_reset")
             if channel == "sms":
                 profile = profile_of(user)
-                send_sms(profile.phone or identifier, f"کد بازیابی رمز FlowDS: {code}")
+                send_sms(profile.phone or identifier, f"کد بازیابی رمز FlowDS: {code}", source="password_recovery")
             elif user.email:
                 send_email("بازیابی رمز عبور FlowDS", f"کد بازیابی رمز عبور شما: {code}",
-                           [user.email])
+                           [user.email], source="password_recovery")
         return Response(ok_detail(request, "code_sent_if_exists"))
 
 
@@ -626,7 +626,7 @@ class EmailTestView(APIView):
         if not email_configured():
             return error_response(request, "email_not_configured", 400, field="email_host")
         try:
-            send_email("FlowDS", "FlowDS test email.", [recipient], raise_on_error=True)
+            send_email("FlowDS", "FlowDS test email.", [recipient], raise_on_error=True, source="test")
         except Exception as exc:
             return Response({"sent": False, "detail": str(exc)[:300], "error": str(exc)[:300]}, status=502)
         log("admin", request.user.username, "email test sent", recipient, request)

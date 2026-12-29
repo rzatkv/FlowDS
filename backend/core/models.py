@@ -441,7 +441,8 @@ class TranslationOverride(models.Model):
 
 
 class LogEntry(models.Model):
-    KINDS = [("system", "system"), ("terminal", "terminal"), ("api", "api"), ("admin", "admin")]
+    KINDS = [("system", "system"), ("terminal", "terminal"), ("api", "api"), ("admin", "admin"),
+             ("email", "email"), ("sms", "sms")]
     kind = models.CharField(max_length=16, choices=KINDS, db_index=True)
     actor = models.CharField(max_length=255, blank=True)
     action = models.CharField(max_length=512, blank=True)

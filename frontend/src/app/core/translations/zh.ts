@@ -529,6 +529,8 @@ export const ZH: Record<string, string> = {
   'Device Terminal Logs': '设备终端日志',
   'Web Service Logs': '网络服务日志',
   'Admin Activity Logs': '管理员活动日志',
+  'Email Send Logs': '电子邮件发送日志',
+  'SMS Send Logs': '短信发送日志',
   'Staff Management': '员工管理',
   'Staff': '员工',
   'Staff Access Roles': '员工访问角色',

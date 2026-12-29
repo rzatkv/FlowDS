@@ -529,6 +529,8 @@ export const AR: Record<string, string> = {
   'Device Terminal Logs': 'سجلات طرفية الأجهزة',
   'Web Service Logs': 'سجلات خدمة الويب',
   'Admin Activity Logs': 'سجلات نشاط المسؤولين',
+  'Email Send Logs': 'سجلات إرسال البريد الإلكتروني',
+  'SMS Send Logs': 'سجلات إرسال الرسائل النصية',
   'Staff Management': 'إدارة الموظفين',
   'Staff': 'الموظفون',
   'Staff Access Roles': 'أدوار وصول الموظفين',

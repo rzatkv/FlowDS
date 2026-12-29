@@ -691,9 +691,28 @@ class ApiKeySerializer(serializers.ModelSerializer):
 
 
 class LogEntrySerializer(serializers.ModelSerializer):
+    recipient = serializers.SerializerMethodField()
+    result = serializers.SerializerMethodField()
+
     class Meta:
         model = LogEntry
-        fields = ["id", "kind", "actor", "action", "detail", "ip", "created_at"]
+        fields = ["id", "kind", "actor", "action", "detail", "ip", "created_at",
+                  "recipient", "result"]
+
+    def get_recipient(self, obj):
+        return obj.actor if obj.kind in ("email", "sms") else ""
+
+    def get_result(self, obj):
+        if obj.kind in ("email", "sms"):
+            return "success" if obj.action.endswith("_sent") else "failure"
+        return ""
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if instance.kind not in ("email", "sms"):
+            data.pop("recipient", None)
+            data.pop("result", None)
+        return data
 
 
 class TerminalLogSerializer(serializers.ModelSerializer):

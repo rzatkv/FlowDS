@@ -213,7 +213,7 @@ const SECTIONS: HelpSection[] = [
     id: 'logs', icon: 'logs', mock: 'device',
     titleFa: 'تاریخچه‌ها', titleEn: 'Histories',
     linesFa: [
-      'چهار تاریخچه وجود دارد: لاگ‌های کلی سیستم، لاگ‌های ترمینال دستگاه‌ها، لاگ‌های وب‌سرویس و لاگ‌های کارهای ادمین‌ها.',
+      'شش تاریخچه وجود دارد: لاگ‌های کلی سیستم، لاگ‌های ترمینال دستگاه‌ها، لاگ‌های وب‌سرویس، لاگ‌های کارهای ادمین‌ها، لاگ ارسال ایمیل و لاگ ارسال پیامک. در لاگ ایمیل و پیامک، گیرنده، نتیجه ارسال و علت خطا ثبت می‌شود؛ متن پیام و کد تأیید هرگز در لاگ ذخیره نمی‌شود.',
       'همه با جستجو، فیلتر بازه تاریخ و سطح یا وضعیت و صفحه‌بندی کار می‌کنند و جزئیات کامل هر لاگ در پاپ‌آپ دیده می‌شود.',
     ],
     linesEn: [
@@ -461,7 +461,7 @@ export class AboutPage {
     { icon: 'customers', titleFa: 'مشتریان و سرویس‌ها', titleEn: 'Customers and services', descFa: 'مدیریت مشتری و سرویس، دوره ریست و تمدید، ریست دستی، خرید ترافیک و گزارش‌های اداری فارسی و انگلیسی.', descEn: 'Customer and service management, reset periods and renewal, manual reset, traffic purchases and formal Persian and English reports.' },
     { icon: 'alerts', titleFa: 'اعلان‌های ترافیک', titleEn: 'Traffic alerts', descFa: 'محدودسازی یا مسدودسازی خودکار و ایمیل و پیامک بر اساس درصد مصرف.', descEn: 'Automatic limiting or blocking plus email and SMS by usage percent.' },
     { icon: 'api-keys', titleFa: 'وب‌سرویس عمومی', titleEn: 'Public web service', descFa: 'API کامل با توکن Bearer، نقش‌های دسترسی، مستندات و فایل Postman.', descEn: 'A complete API with Bearer tokens, access roles, documentation and a Postman file.' },
-    { icon: 'logs', titleFa: 'تاریخچه‌ها', titleEn: 'Histories', descFa: 'لاگ سیستم، ترمینال، وب‌سرویس و کارهای ادمین‌ها با جستجو و فیلتر.', descEn: 'System, terminal, web-service and admin logs with search and filters.' },
+    { icon: 'logs', titleFa: 'تاریخچه‌ها', titleEn: 'Histories', descFa: 'لاگ سیستم، ترمینال، وب‌سرویس، کارهای ادمین‌ها، ارسال ایمیل و ارسال پیامک با جستجو و فیلتر.', descEn: 'System, terminal, web-service, admin, email-send and SMS-send logs with search and filters.' },
     { icon: 'staff-roles', titleFa: 'پرسنل و دسترسی‌ها', titleEn: 'Staff and permissions', descFa: 'نقش‌های ریز و دقیق، تأیید دو مرحله‌ای و ورود با گوگل، تلگرام و شماره همراه.', descEn: 'Fine-grained roles, two-factor authentication, and Google, Telegram and phone sign-in.' },
     { icon: 'palette', titleFa: '40 تم و 8 زبان', titleEn: '40 themes and 8 languages', descFa: 'ظاهر کاملاً ریسپانسیو با منوی جمع‌شونده و حالت روشن، تیره و خودکار.', descEn: 'A fully responsive look with a collapsible menu and light, dark and auto modes.' },
   ];

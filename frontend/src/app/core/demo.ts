@@ -208,12 +208,18 @@ function logRows(kind: string): Row[] {
     terminal: [['info', 'دستور show version روی Nexus-9000v-Core اجرا شد.'], ['info', 'دستور show port-channel summary روی Cisco-7606-Edge اجرا شد.']],
     api: [['info', 'GET /api/v1/services/'], ['info', 'POST /api/v1/services/S-2001/add-traffic/'], ['info', 'GET /api/v1/charts/']],
     admin: [['info', 'ورود مدیر دمو به پنل'], ['info', 'تنظیمات سیستم به‌روزرسانی شد.'], ['info', 'جمع‌آوری اجباری پایشگر انجام شد.']],
+    email: [['info', 'source=test subject=FlowDS'], ['info', 'source=traffic_alert subject=هشدار مصرف ترافیک'], ['warning', 'source=password_recovery subject=بازیابی رمز عبور FlowDS error=SMTP timeout']],
+    sms: [['info', 'source=traffic_alert provider=ippanel result=ok'], ['warning', 'source=phone_login provider=melipayamak result=-109']],
   };
   return (base[kind] ?? base['system']).map(([level, message], i) => ({
     id: i + 1, created_at: daysAgo(0, i + 1), level, username: 'demo', actor: 'demo',
     device_name: 'Cisco-7606-Edge', action: kind, message,
     command: kind === 'terminal' ? 'show version' : '', method: kind === 'api' ? 'GET' : '',
     path: kind === 'api' ? '/api/v1/services/' : '', status_code: 200, ip: '127.0.0.1',
+    ...(kind === 'email' || kind === 'sms' ? {
+      recipient: kind === 'email' ? 'demo@example.com' : '09120000000',
+      result: level === 'warning' ? 'failure' : 'success', detail: message,
+    } : {}),
   }));
 }
 

@@ -529,6 +529,8 @@ export const JA: Record<string, string> = {
   'Device Terminal Logs': 'デバイスターミナルログ',
   'Web Service Logs': 'Webサービスログ',
   'Admin Activity Logs': '管理者アクティビティログ',
+  'Email Send Logs': 'メール送信ログ',
+  'SMS Send Logs': 'SMS送信ログ',
   'Staff Management': 'スタッフ管理',
   'Staff': 'スタッフ',
   'Staff Access Roles': 'スタッフアクセスロール',
