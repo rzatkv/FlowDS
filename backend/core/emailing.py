@@ -7,7 +7,8 @@ raise_on_error is set (test-email button).
 """
 import logging
 
-from django.core.mail import EmailMessage, get_connection, send_mail
+from django.core.mail import EmailMessage, send_mail
+from django.core.mail.backends.smtp import EmailBackend as SmtpEmailBackend
 
 from .crypto import decrypt
 from .models import SystemSettings
@@ -30,8 +31,9 @@ def send_email(subject, body, recipients, html_message=None, raise_on_error=Fals
         if not email_configured(settings):
             send_mail(subject, body, None, recipients, html_message=html_message)
             return True
-        connection = get_connection(
-            backend="django.core.mail.backends.smtp.EmailBackend",
+        # Instantiate the SMTP backend directly: settings define MAILERS,
+        # and get_connection(backend=...) is not supported with MAILERS.
+        connection = SmtpEmailBackend(
             host=settings.email_host.strip(),
             port=int(settings.email_port or 587),
             username=settings.email_username or None,
@@ -40,6 +42,11 @@ def send_email(subject, body, recipients, html_message=None, raise_on_error=Fals
             use_ssl=settings.email_security == "ssl",
             timeout=max(1, int(settings.email_timeout or 15)),
             fail_silently=False,
+            # alias selects the MAILERS code path; without it the backend
+            # reads legacy EMAIL_* settings, unavailable with MAILERS.
+            alias="panel",
+            ssl_keyfile=None,
+            ssl_certfile=None,
         )
         from_address = (settings.email_from_address or settings.email_username or "").strip()
         from_name = (settings.email_from_name or "").strip()
